@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.3";
+const VERSAO_APP = "0.9.4";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -229,6 +229,55 @@ function telaSenhaAtivacao(dados, vol, voltar) {
     erro, ok);
 }
 
+/* v0.9.4 – "Criar meu acesso": o bombeiro cria a senha no celular da base (ou em qualquer celular com o app), sem ativar o aparelho.
+   Código de acesso (pedido por e-mail) + matrícula (com ou sem zeros) + celular dele (para contato) + senha de 6 números. */
+const temSenha = m => !!((CFG.funcionarios || []).find(x => x.matricula === m) || {}).h;
+async function atualizarLista() { if (MODO_DEMO || !CHAVE || !navigator.onLine) return false; const ok = await baixarConfig(CHAVE); if (ok) textoFaixa(); return ok; }
+function telaAcesso() {
+  barra();
+  const soNum = e => { e.target.value = e.target.value.replace(/\D/g, ""); };
+  const cod = el("input", { type: "text", autocomplete: "off", placeholder: "Código que chegou no seu e-mail" });
+  const mat = el("input", { type: "text", inputmode: "numeric", maxlength: "6", autocomplete: "off", placeholder: "Sua matrícula (ex.: 109)", oninput: soNum });
+  const tel = el("input", { type: "tel", inputmode: "numeric", maxlength: "13", autocomplete: "off", placeholder: "DDD + número do SEU celular", oninput: soNum });
+  const campo = ph => el("input", { type: "password", inputmode: "numeric", autocomplete: "off", maxlength: "6", placeholder: ph, oninput: soNum });
+  const a = campo("Senha (6 números)"), b = campo("Repita a senha");
+  const erro = el("div", { class: "erro", hidden: true });
+  const fraca = s => /^(\d)\1{5}$/.test(s) || "01234567890".includes(s) || "09876543210".includes(s);
+  const msgErro = { codigo: "Código não encontrado ou já usado. Confira o código do e-mail ou peça um novo.", expirado: "Este código já venceu (vale 2 dias). Peça um código novo por e-mail.",
+    matricula: "Matrícula não encontrada ou inativa. Confira com o supervisor.", outra_matricula: "Este código foi liberado para outra matrícula. Confira a sua matrícula.",
+    telefone: "Digite o número do seu celular com DDD.", rede: "Sem conexão com o servidor. Tente de novo.", nova_senha: "Não foi possível gravar a senha. Tente de novo." };
+  const ok = el("button", { class: "btn btn-pri", onclick: async () => {
+    const f = [];
+    if (!cod.value.trim()) f.push("Digite o código que chegou no seu e-mail.");
+    if (!mat.value) f.push("Digite a sua matrícula.");
+    if (tel.value.length < 10) f.push("Digite o número do seu celular com DDD.");
+    if (a.value.length !== 6) f.push("A senha precisa ter 6 números.");
+    else if (fraca(a.value)) f.push("Senha muito fácil (sequência ou números repetidos). Escolha outra.");
+    if (a.value !== b.value) f.push("As duas senhas não são iguais.");
+    if (f.length) { erro.replaceChildren(el("ul", {}, f.map(t => el("li", {}, t)))); erro.hidden = false; return; }
+    if (!navigator.onLine) { erro.textContent = "Sem internet. Para criar o acesso, o celular precisa estar conectado."; erro.hidden = false; return; }
+    ok.disabled = true; ok.textContent = "Criando…";
+    const m6 = mat.value.padStart(6, "0");
+    const j = await postAtivacao({ acao: "criar_acesso", codigo: cod.value.trim().toUpperCase(), matricula: m6, telefone: tel.value, novo_hash: await sha256(m6 + ":" + a.value) });
+    if (j && j.ok) {
+      await atualizarLista();
+      const fx = (CFG.funcionarios || []).find(x => x.matricula === m6);
+      if (fx) { S.matricula = fx.matricula; S.nome = fx.nome; S.contrato = fx.contrato || S.contrato; if (!S.inicioSessao) S.inicioSessao = agoraISO(); }
+      return tela(el("div", {}, el("h1", {}, "Acesso criado!"), el("p", { class: "sub" }, (j.nome ? j.nome.split(" ")[0] + ", a" : "A") + " sua senha está pronta. Ela vale neste celular e em qualquer outro que tenha o Checklist BG. Não passe a senha para ninguém.")),
+        el("button", { class: "btn btn-pri", onclick: telaInicio }, "Continuar"));
+    }
+    erro.textContent = msgErro[j && j.erro] || "Não foi possível criar o acesso. Confira os dados e tente de novo.";
+    erro.hidden = false; ok.disabled = false; ok.textContent = "Criar meu acesso"; } }, "Criar meu acesso");
+  tela(el("button", { class: "voltar", onclick: telaInicio }, "‹ Voltar"),
+    el("div", {}, el("h1", {}, "Criar meu acesso"), el("p", { class: "sub" }, "Use na primeira vez ou quando esquecer a senha. Peça o código por e-mail para gestaodequalidade.brasilgestao@gmail.com (com seu nome e matrícula). Este celular continua ativado como está.")),
+    el("div", { class: "bloco" }, el("label", { class: "rot" }, "Código de acesso"), cod,
+      el("label", { class: "rot" }, "Sua matrícula"), mat,
+      el("label", { class: "rot" }, "Seu celular (com DDD)"), tel,
+      el("label", { class: "rot" }, "Crie a sua senha"), a, el("label", { class: "rot" }, "Repita a senha"), b),
+    el("p", { class: "info", style: "margin:0" }, "A senha é a sua assinatura nos checklists. Não use sequência (123456) nem números repetidos (111111)."),
+    erro, ok);
+}
+
 function telaInicio() {
   barra();
   if (!S.contrato) S.contrato = CFG.contratos[0].id;
@@ -242,9 +291,11 @@ function telaInicio() {
     el("option", { value: "" }, "Escolha o seu nome"), funcs.map(f => el("option", { value: f.matricula, selected: f.matricula === S.matricula }, f.nome)));
   const selTurno = el("select", { id: "turno", onchange: e => { S.turno = e.target.value; erro.hidden = true; } },
     el("option", { value: "" }, "Escolha o turno de hoje"), turnos.map(t => el("option", { value: t.id, selected: t.id === S.turno }, t.nome)));
-  const seguir = el("button", { class: "btn btn-pri", onclick: () => {
+  const seguir = el("button", { class: "btn btn-pri", onclick: async () => {
     const f = []; if (!S.matricula) f.push("Escolha o seu nome."); if (!S.turno) f.push("Escolha o turno.");
     if (f.length) { erro.replaceChildren("Antes de continuar:", el("ul", {}, f.map(t => el("li", {}, t)))); erro.hidden = false; return; }
+    if (!MODO_DEMO && !temSenha(S.matricula)) { await atualizarLista(); }
+    if (!MODO_DEMO && !temSenha(S.matricula)) { erro.replaceChildren("Você ainda não criou o seu acesso. Toque em ", el("strong", {}, "Criar meu acesso"), " e use o código que chegou no seu e-mail."); erro.hidden = false; return; }
     telaEscolha(); } }, "Continuar");
   tela(MODO_DEMO ? el("div", { class: "demo" }, "Demonstração: nada é enviado de verdade.") : null,
     el("div", {}, el("h1", {}, "Identificação"), el("p", { class: "sub" }, "Escolha o contrato, o seu nome e o turno em que está trabalhando.")),
@@ -252,8 +303,9 @@ function telaInicio() {
       el("div", {}, el("label", { class: "rot", for: "contrato" }, "Contrato"), selContrato),
       el("div", {}, el("label", { class: "rot", for: "nome" }, "Seu nome"), selNome, el("p", { class: "info", style: "margin:6px 0 0" }, "Matrícula: ", mat)),
       el("div", {}, el("label", { class: "rot", for: "turno" }, "Turno"), selTurno)),
-    erro, seguir, el("button", { class: "btn btn-sec", onclick: telaFila }, "Ver fila de envio"),
-    el("button", { class: "voltar", style: "align-self:center", onclick: telaEsqueci }, "Esqueci minha senha"));
+    erro, seguir, el("button", { class: "btn btn-sec", onclick: telaAcesso }, "Criar meu acesso (primeira vez ou senha nova)"),
+    el("button", { class: "btn btn-sec", onclick: telaFila }, "Ver fila de envio"),
+    el("button", { class: "voltar", style: "align-self:center", onclick: telaAcesso }, "Esqueci minha senha"));
 }
 
 /* Esqueceu a senha: pede código novo por e-mail e ativa de novo (cria senha nova). Sem senha provisória. */
@@ -415,11 +467,12 @@ function telaFinal() {
   function revalidar() { if (!erro.hidden) mostrar(faltas()); }
   async function concluir() {
     const f = faltas(); if (f.length) { mostrar(f); erro.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
-    const fx = (CFG.funcionarios || []).find(x => x.matricula === S.matricula) || {};
+    let fx = (CFG.funcionarios || []).find(x => x.matricula === S.matricula) || {};
     const hPin = await sha256(S.matricula + ":" + pin.value);
+    if (!MODO_DEMO && hPin !== fx.h && await atualizarLista()) fx = (CFG.funcionarios || []).find(x => x.matricula === S.matricula) || {}; // v0.9.4: senha criada há pouco
     if (!MODO_DEMO) {
-      if (!fx.h) { mostrar(["Você ainda não tem senha cadastrada. Peça a sua senha provisória ao supervisor."]); return; }
-      if (hPin !== fx.h) { mostrar(["Senha não confere. Digite de novo. Se esqueceu a senha, fale com o supervisor."]); pin.value = ""; return; }
+      if (!fx.h) { mostrar(["Você ainda não criou o seu acesso. Volte ao início e toque em \"Criar meu acesso\"."]); return; }
+      if (hPin !== fx.h) { mostrar(["Senha não confere. Digite de novo. Se esqueceu a senha, peça um código novo por e-mail e toque em \"Criar meu acesso\"."]); pin.value = ""; return; }
     }
     const fim = agoraISO(), itens = CFG.itens.filter(i => i.checklist === c.id), campos = (CFG.campos || []).filter(x => x.checklist === c.id);
     const payload = { id: uid(), versao_app: VERSAO_APP, versao_lista: CFG.versao_lista, contrato: S.contrato, checklist_id: c.id, checklist: c.nome,
