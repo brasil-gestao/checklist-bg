@@ -131,6 +131,13 @@ main{padding-left:max(20px,calc(env(safe-area-inset-left,0px) + 14px));padding-r
 .bloco-titulo{font-size:19px;margin-top:8px;color:var(--fg);padding-bottom:4px;border-bottom:2px solid var(--marca-verde);align-self:flex-start}
 .cartao-check.feito{border-color:var(--ok);background:var(--ok-bg);opacity:.85}
 .cartao-check.feito .seta{color:var(--ok)}
+.cartao-check.feito.amarelo{border-color:var(--aviso);background:var(--aviso-bg);opacity:1}
+.cartao-check.feito.amarelo .seta{color:var(--aviso);font-weight:700}
+.cartao-check.feito.vermelho{border-color:var(--nc);background:var(--nc-bg);opacity:1}
+.cartao-check.feito.vermelho .seta{color:var(--nc);font-weight:700}
+.cartao-check .det.pend{color:var(--fg);font-weight:600}
+.sit-faixa{margin:0;font-size:14px}.sit-faixa.off{color:var(--nc);font-weight:600}
+.sit-botoes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .foto-nc{display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .foto-nc .camera img{max-height:200px;border-radius:8px}
 @media (max-width:420px){.sit.tres button{font-size:14px}.linha-resp{grid-template-columns:84px 1fr}}
@@ -153,6 +160,6 @@ body{margin:0} img{max-width:100%} [hidden]{display:none!important}
 <div class="barra-acao" id="barra" hidden><div class="dentro" id="barraDentro"></div></div>
 
 
-<script src="app.js?v=0.9.3"></script>
+<script src="app.js?v=0.9.5"></script>
 </body>
 </html>
