@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.4";
+const VERSAO_APP = "0.9.5";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -326,39 +326,108 @@ async function telaEsqueci() {
    O turno da noite (19h–7h) continua sendo o mesmo plantão depois da meia-noite. */
 function dataPlantao(turnoId, iso) {
   const t = (CFG.turnos || []).find(x => x.id === turnoId) || {};
-  const [h, m] = String(t.inicio || "00:00").split(":").map(Number);
+  const ini = t.inicio || ((String(t.nome || "").match(/^(\d{1,2})h/) || [])[1] ? (String(t.nome).match(/^(\d{1,2})h/)[1] + ":00") : "00:00");
+  const [h, m] = String(ini).split(":").map(Number);
   const d = new Date(iso || Date.now());
   if (d.getHours() * 60 + d.getMinutes() < h * 60 + (m || 0) - 120) d.setDate(d.getDate() - 1);
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 function chavePlantao(c, matricula, turnoId, iso) { return [S.contrato, dataPlantao(turnoId, iso), turnoId, c.id].concat(c.por_bombeiro ? [matricula] : []).join("|"); }
 
+/* ===== Situação do plantão (app 0.9.5) =====
+   O que já foi feito no plantão vem do sistema (todos os celulares) + da fila deste celular (ainda sem sinal).
+   Verde = bloqueado. Amarelo/Vermelho = bloqueado, mas pode abrir um checklist de CORREÇÃO da pendência. */
+const ehTeste = m => /^9999\d\d$/.test(String(m || ""));
+function alertaDe(p) { const sf = String(p.status_final || ""); return !sf ? "VERDE" : sf === "NÃO OPERACIONAL" ? "VERMELHO" : p.tem_nao_conforme ? "AMARELO" : "VERDE"; }
+function ncsDe(p) { return (p.respostas || []).filter(r => r.situacao === "Não conforme" || (r.descricao && r.tipo === "lista")).map(r => r.item + (r.descricao ? " (" + r.descricao + ")" : "")); }
+async function buscarSituacao(prefixo) {
+  if (MODO_DEMO || !navigator.onLine || !CHAVE) return null;
+  try {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
+    const r = await fetch(ENDPOINT + "?acao=status&chave=" + encodeURIComponent(CHAVE) + "&prefixo=" + encodeURIComponent(prefixo), { cache: "no-store", signal: ctl.signal });
+    clearTimeout(tm); const j = await r.json();
+    if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens }); return { em: agoraISO(), itens: j.itens, aoVivo: true }; }
+  } catch (e) {}
+  return null;
+}
+async function situacaoPlantao(prefixo, servidor) {
+  const doServ = servidor || (await cfgLer("sit_" + prefixo)) || { itens: [] };
+  const lista = (doServ.itens || []).slice(), ids = new Set(lista.map(x => x.id));
+  for (const r of await filaListar()) {               // o que está neste celular e ainda não chegou ao sistema
+    const p = r.payload || {}; if (ids.has(r.id) || !String(r.plantao || "").startsWith(prefixo)) continue;
+    const st = r.sit || (p.checklist_id ? { alerta: alertaDe(p), motivo: p.status_motivo || "", ncs: ncsDe(p), correcao_de: p.correcao_de || "" } : { alerta: "VERDE", motivo: "", ncs: [], correcao_de: "" });
+    lista.push(Object.assign({ id: r.id, checklist_id: r.checklist_id, matricula: r.matricula, nome: r.nome, fim: r.criado_em, plantao: r.plantao, local: r.situacao !== "enviado" }, st));
+  }
+  // a correção substitui o anterior; vale o mais recente de cada plantão
+  const corrigidos = new Set(lista.map(x => x.correcao_de).filter(Boolean));
+  return { em: doServ.em, aoVivo: !!(servidor && servidor.aoVivo), itens: lista.filter(x => !corrigidos.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))) };
+}
+const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "";
+const hm = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); };
+const COR = { VERDE: ["ok", "🟢"], AMARELO: ["amarelo", "🟡"], VERMELHO: ["vermelho", "🔴"] };
+
 async function telaEscolha() {
   barra();
   const t = CFG.turnos.find(x => x.id === S.turno);
   const permitidos = t.checklists === "todos" ? null : t.checklists.split(",").map(s => s.trim());
   const lista = CFG.checklists.filter(c => c.contrato === S.contrato && (!permitidos || permitidos.includes(c.id)));
-  const fila = await filaListar();
+  const prefixo = [S.contrato, dataPlantao(S.turno), S.turno, ""].join("|");
+  const faixa = el("p", { class: "info sit-faixa" }, "Conferindo no sistema o que já foi feito neste plantão…");
   const aviso = el("div", { class: "aviso", hidden: true });
-  tela(el("button", { class: "voltar", onclick: telaInicio }, "‹ Voltar"),
-    el("div", {}, el("h1", {}, "Qual checklist?"), el("p", { class: "sub" }, S.nome + " · " + t.nome + " · prazo até " + t.prazo.replace(":00", "h"))),
-    aviso,
-    el("div", { class: "lista-check" }, lista.map(c => {
+  const caixa = el("div", { class: "lista-check" });
+  const mostrarAviso = (...f) => { aviso.replaceChildren(...f); aviso.hidden = false; aviso.scrollIntoView({ behavior: "smooth", block: "center" }); };
+  function desenhar(sit) {
+    caixa.replaceChildren(...lista.map(c => {
       const n = CFG.itens.filter(i => i.checklist === c.id).length;
       const chave = chavePlantao(c, S.matricula, S.turno);
-      const feito = fila.find(r => r.checklist_id === c.id && (r.plantao || chavePlantao(c, r.matricula, r.turno, r.criado_em)) === chave);
-      const quem = feito ? (feito.nome || String(feito.resumo || "").split(" · ")[1] || "") : "";
-      const abrir = feito ? () => {
-        aviso.replaceChildren(el("strong", {}, c.nome + ": já realizado neste plantão"), el("br"),
-          (quem ? "Feito por " + quem + " às " + horaLocal(feito.criado_em) + ". " : "") + "Não é preciso fazer de novo. Se o primeiro teve erro, fale com o supervisor para liberar uma nova inspeção.");
-        aviso.hidden = false; aviso.scrollIntoView({ behavior: "smooth", block: "center" }); } : () => abrirChecklist(c);
-      return el("button", { class: "cartao-check" + (feito ? " feito" : ""), "aria-disabled": feito ? "true" : null, onclick: abrir },
-        el("div", {}, el("div", { class: "nome" }, c.nome), el("div", { class: "det" }, feito ? "Já realizado neste plantão" + (quem ? " · " + quem : "") : n + " itens · " + c.quantos)),
-        el("span", { class: "seta", "aria-hidden": "true" }, feito ? "✓" : "›"));
-    })));
+      const doCk = sit.itens.filter(x => x.checklist_id === c.id);
+      const meu = doCk.filter(x => x.plantao === chave).pop();      // o que vale para mim (por bombeiro: só o meu)
+      const outros = c.por_bombeiro ? doCk.filter(x => x.plantao !== chave) : [];
+      const dosOutros = outros.length ? el("div", { class: "det" }, "Já fizeram neste plantão: " + outros.map(x => primeiroNome(x.nome) + " " + hm(x.fim)).join(", ")) : null;
+      if (!meu) return el("button", { class: "cartao-check", onclick: async () => {   // confere de novo na hora de abrir
+          if (navigator.onLine && !MODO_DEMO) { const s2 = await situacaoPlantao(prefixo, await buscarSituacao(prefixo));
+            if (s2.itens.some(x => x.plantao === chave)) { desenhar(s2); return mostrarAviso(el("strong", {}, c.nome + ": um colega acabou de fazer este checklist."), el("br"), "Veja a situação atualizada na lista."); } }
+          abrirChecklist(c); } },
+        el("div", {}, el("div", { class: "nome" }, c.nome), el("div", { class: "det pend" }, "⏳ Pendente – " + (c.por_bombeiro ? "você ainda não fez o seu" : "ninguém fez ainda")), el("div", { class: "det" }, n + " itens · " + c.quantos), dosOutros),
+        el("span", { class: "seta", "aria-hidden": "true" }, "›"));
+      const [cl, bola] = COR[meu.alerta] || COR.VERDE;
+      const quem = primeiroNome(meu.nome) + " às " + hm(meu.fim) + (meu.local ? " (ainda no celular, esperando sinal)" : "");
+      const pend = meu.alerta === "VERMELHO" ? "Não operacional: " + (meu.motivo || "motivo não informado")
+        : meu.alerta === "AMARELO" ? "Pendência: " + ((meu.ncs || []).slice(0, 3).join("; ") || "não conformidade") + ((meu.ncs || []).length > 3 ? " e mais " + (meu.ncs.length - 3) : "") : "";
+      const abrir = () => {
+        if (meu.alerta === "VERDE") return mostrarAviso(el("strong", {}, c.nome + ": já realizado neste plantão"), el("br"),
+          "Feito por " + quem + ". Não é preciso fazer de novo. Se o primeiro teve erro, fale com o supervisor.");
+        const sim = el("button", { class: "btn btn-pri", type: "button", onclick: () => abrirChecklist(c, meu) }, "Sim, vou corrigir");
+        const nao = el("button", { class: "btn btn-sec", type: "button", onclick: () => { aviso.hidden = true; } }, "Não");
+        mostrarAviso(el("strong", {}, bola + " " + c.nome + " – feito por " + quem), el("br"), pend, el("br"), el("br"),
+          el("strong", {}, "Você vai corrigir a pendência?"), el("br"), "Se sim, você faz o checklist completo de novo, já com o problema resolvido.",
+          el("div", { class: "sit-botoes" }, sim, nao));
+      };
+      return el("button", { class: "cartao-check feito " + cl, "aria-disabled": meu.alerta === "VERDE" ? "true" : null, onclick: abrir },
+        el("div", {}, el("div", { class: "nome" }, c.nome), el("div", { class: "det" }, bola + " " + quem), pend ? el("div", { class: "det pend" }, pend) : null, dosOutros),
+        el("span", { class: "seta", "aria-hidden": "true" }, meu.alerta === "VERDE" ? "✓" : "!"));
+    }));
+  }
+  tela(el("button", { class: "voltar", onclick: telaInicio }, "‹ Voltar"),
+    el("div", {}, el("h1", {}, "Qual checklist?"), el("p", { class: "sub" }, S.nome + " · " + t.nome + " · prazo até " + t.prazo.replace(":00", "h"))),
+    faixa, aviso, caixa);
+  desenhar(await situacaoPlantao(prefixo, null));                  // primeiro: o que já se sabe (rápido, sem internet)
+  async function atualizar() {
+    const serv = await buscarSituacao(prefixo);
+    if (!caixa.isConnected) return;                                 // o bombeiro já saiu da tela
+    const sit = await situacaoPlantao(prefixo, serv); desenhar(sit);
+    faixa.classList.toggle("off", !sit.aoVivo);
+    faixa.textContent = sit.aoVivo ? "Situação do plantão conferida no sistema às " + hm(sit.em) + "."
+      : "Sem conexão com o sistema" + (sit.em ? " (última conferência às " + hm(sit.em) + ")" : "") + ". Antes de começar, confirme com a equipe se o checklist já foi feito.";
+  }
+  await atualizar();
+  // app parado nesta tela ou voltando do segundo plano: confere de novo
+  const aoVoltar = () => { if (!caixa.isConnected) return document.removeEventListener("visibilitychange", aoVoltar); if (document.visibilityState === "visible") atualizar(); };
+  document.addEventListener("visibilitychange", aoVoltar);
+  const relogio = setInterval(() => { if (!caixa.isConnected) return clearInterval(relogio); if (document.visibilityState === "visible") atualizar(); }, 60000);
 }
 
-function abrirChecklist(c) { S.ck = c; S.inicio = agoraISO(); S.cab = {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
+function abrirChecklist(c, corrige) { S.corrige = corrige || null; S.ck = c; S.inicio = agoraISO(); S.cab = {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
 
 function campoEntrada(id, tipo, ops, valor, aoMudar, rotulo) {
   if (tipo === "lista") return el("select", { id, onchange: e => aoMudar(e.target.value) }, el("option", { value: "" }, "Escolha"), opcoes(ops).map(o => el("option", { value: o, selected: o === valor }, o)));
@@ -478,6 +547,7 @@ function telaFinal() {
     const payload = { id: uid(), versao_app: VERSAO_APP, versao_lista: CFG.versao_lista, contrato: S.contrato, checklist_id: c.id, checklist: c.nome,
       matricula: S.matricula, nome: S.nome, turno: S.turno, inicio_sessao: S.inicioSessao, inicio_checklist: S.inicio, fim,
       plantao: chavePlantao(c, S.matricula, S.turno, S.inicio),
+      correcao_de: S.corrige ? S.corrige.id : "", correcao_alerta: S.corrige ? S.corrige.alerta : "",
       senha_hash: hPin,
       cabecalho: campos.map(cp => ({ campo_id: cp.id, rotulo: cp.rotulo, valor: S.cab[cp.id] || "" })),
       tem_nao_conforme: itens.some(i => S.resp[i.id].sit === "N") || itens.some(i => i.tipo === "lista" && opcoes(i.texto_se).includes(S.resp[i.id].valor)),
@@ -485,7 +555,8 @@ function telaFinal() {
         return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: r.qtd ?? "", situacao: r.sit ? SIT[r.sit] : (r.valor || ""), descricao: (r.desc || "").trim(), foto: r.foto || "", foto_em: r.fotoEm || "" }; }),
       status_final: S.status === "NOP" ? "NÃO OPERACIONAL" : "OPERACIONAL", status_motivo: S.status === "NOP" ? (S.statusMotivo || "").trim() : "",
       foto_final: { tirada_em: S.fotoEm, origem: "camera_do_app", imagem: S.foto } };
-    await filaSalvar({ id: payload.id, criado_em: fim, situacao: "aguardando", checklist_id: c.id, matricula: S.matricula, nome: S.nome, turno: S.turno, plantao: payload.plantao, resumo: c.nome + " · " + S.nome, payload });
+    await filaSalvar({ id: payload.id, criado_em: fim, situacao: "aguardando", checklist_id: c.id, matricula: S.matricula, nome: S.nome, turno: S.turno, plantao: payload.plantao, resumo: c.nome + " · " + S.nome,
+      sit: { alerta: alertaDe(payload), motivo: payload.status_motivo, ncs: ncsDe(payload), correcao_de: payload.correcao_de }, payload });
     await atualizarChip(); enviarFila();
     if (!MODO_DEMO && fx.prov) telaCriarSenha(payload, hPin); else telaEnviado(payload);
   }
