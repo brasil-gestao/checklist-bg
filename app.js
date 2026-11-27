@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.6";
+const VERSAO_APP = "0.9.7";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -72,7 +72,7 @@ async function baixarConfig(chave) {
 }
 function textoFaixa() {
   $("#faixa").textContent = MODO_DEMO ? "Demonstração · lista " + CFG.versao_lista + " · app " + VERSAO_APP
-    : (cfgEm ? "Lista atualizada " + horaLocal(cfgEm) : "Lista do aparelho") + " · versão " + (CFG ? CFG.versao_lista : "—") + " · app " + VERSAO_APP;
+    : "Lista de " + (((CFG && CFG.versao_lista) || "").match(/^\d{4}-(\d{2})-(\d{2})/) ? CFG.versao_lista.replace(/^\d{4}-(\d{2})-(\d{2}).*$/, "$2/$1") : (CFG ? CFG.versao_lista : "—")) + " · App " + VERSAO_APP;
 }
 
 /* ===== Fila de envio ===== */
