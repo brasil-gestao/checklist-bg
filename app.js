@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.7";
+const VERSAO_APP = "0.9.8";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -346,7 +346,12 @@ async function buscarSituacao(prefixo) {
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
     const r = await fetch(ENDPOINT + "?acao=status&chave=" + encodeURIComponent(CHAVE) + "&prefixo=" + encodeURIComponent(prefixo), { cache: "no-store", signal: ctl.signal });
     clearTimeout(tm); const j = await r.json();
-    if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens }); return { em: agoraISO(), itens: j.itens, aoVivo: true }; }
+    if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens });
+      if (j.lacres) { // o lacre de um checklist deste celular que ainda não saiu vale mais que o do sistema
+        const fila = await filaListar(), pend = (await cfgLer("lacres_local_pend")) || {};
+        Object.keys(pend).forEach(k => { if (!fila.some(r => r.checklist_id === k && r.situacao !== "enviado")) delete pend[k]; });
+        await cfgSalvar("lacres_local_pend", pend); await cfgSalvar("lacres", Object.assign({}, j.lacres, pend)); }
+      return { em: agoraISO(), itens: j.itens, aoVivo: true }; }
   } catch (e) {}
   return null;
 }
@@ -365,6 +370,10 @@ async function situacaoPlantao(prefixo, servidor) {
 const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "";
 const hm = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); };
 const COR = { VERDE: ["ok", "🟢"], AMARELO: ["amarelo", "🟡"], VERMELHO: ["vermelho", "🔴"] };
+/* ===== Lacre das bolsas (app 0.9.8) ===== */
+const LACRE_CKS = ["BOLSA_AZUL", "BOLSA_VERMELHA"];
+const lacreNorm = x => String(x || "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^0+(?=.)/, "");   // 0002641 = 2641
+async function lacresGuardados() { return (await cfgLer("lacres")) || {}; }
 
 async function telaEscolha() {
   barra();
@@ -393,6 +402,7 @@ async function telaEscolha() {
           const cartao = ev.currentTarget;
           if (navigator.onLine && !MODO_DEMO) { const s2 = await situacaoPlantao(prefixo, await buscarSituacao(prefixo));
             if (s2.itens.some(x => x.plantao === chave)) { desenhar(s2); return mostrarAviso(null, el("strong", {}, c.nome + ": um colega acabou de fazer este checklist."), el("br"), "Veja a situação atualizada na lista.", el("br"), btFechar()); } }
+          if (LACRE_CKS.includes(c.id)) return perguntarModo(c, cartao);
           abrirChecklist(c); } },
         el("div", {}, el("div", { class: "nome" }, c.nome), el("div", { class: "det pend" }, "⏳ Pendente – " + (c.por_bombeiro ? "você ainda não fez o seu" : "ninguém fez ainda")), el("div", { class: "det" }, n + " itens · " + c.quantos), dosOutros),
         el("span", { class: "seta", "aria-hidden": "true" }, "›"));
@@ -414,6 +424,37 @@ async function telaEscolha() {
         el("span", { class: "seta", "aria-hidden": "true" }, meu.alerta === "VERDE" ? "✓" : "!"));
     }));
   }
+  async function perguntarModo(c, cartao) {
+    const item = el("button", { class: "btn btn-sec", type: "button", onclick: () => abrirChecklist(c) }, "Item por item");
+    const lacre = el("button", { class: "btn btn-pri", type: "button", onclick: () => pedirLacre(c, cartao) }, "Por lacre");
+    mostrarAviso(cartao, el("strong", {}, c.nome), el("br"), "O checklist será feito por LACRE ou ITEM POR ITEM?",
+      el("div", { class: "sit-botoes" }, lacre, item), btFechar());
+  }
+  async function pedirLacre(c, cartao) {
+    const L = (await lacresGuardados())[c.id];
+    const irItem = (txt) => mostrarAviso(cartao, el("strong", {}, c.nome), el("br"), txt,
+      el("div", { class: "sit-botoes" }, el("button", { class: "btn btn-pri", type: "button", onclick: () => abrirChecklist(c) }, "Fazer item por item"), btFechar()));
+    if (!L || !L.h) return irItem("Ainda não há lacre registrado para esta bolsa" + (navigator.onLine ? "" : " neste celular (sem internet)") + ". Faça o checklist item por item e, no final, informe o número do lacre novo.");
+    if (L.alerta === "VERMELHO") return irItem("🔴 A última inspeção desta bolsa ficou NÃO OPERACIONAL. Não dá para conferir por lacre: faça o checklist item por item.");
+    let tentativas = 0; const digitados = [];
+    const campo = el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: "Número do lacre" });
+    const msg = el("p", { class: "info", style: "margin:8px 0 0", hidden: true });
+    const conferir = el("button", { class: "btn btn-pri", type: "button", onclick: async () => {
+      const n = lacreNorm(campo.value); if (!n) { msg.textContent = "Digite o número do lacre."; msg.hidden = false; return; }
+      if (await sha256(n) === L.h) return abrirLacre(c, L, campo.value.trim());
+      tentativas++; digitados.push(n);
+      if (tentativas >= 3) {
+        try { if (navigator.onLine && !MODO_DEMO) fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ acao: "lacre_divergente", chave: CHAVE, checklist_id: c.id, checklist: c.nome, digitados, nome: S.nome, matricula: S.matricula }) }).catch(() => {}); } catch (e) {}
+        return irItem("❌ O número do lacre não confere com o da última inspeção (3 tentativas). Faça o checklist item por item e, no final, coloque um lacre novo e informe o número.");
+      }
+      msg.textContent = "O número não confere com o lacre anterior. Pode ser erro de digitação" + (navigator.onLine ? "" : " ou, como está sem internet, o celular pode estar com o lacre desatualizado") +
+        ". Confira o número e digite de novo (tentativa " + tentativas + " de 3)."; msg.hidden = false; campo.value = ""; campo.focus(); } }, "Conferir lacre");
+    mostrarAviso(cartao, el("strong", {}, c.nome + " – por lacre"), el("br"), "Digite o número do lacre que está na bolsa.",
+      (L.alerta === "AMARELO" ? el("p", { class: "info", style: "margin:8px 0 0" }, "🟡 A última inspeção teve pendência: " + ((L.ncs || []).join("; ") || "não conformidade") + ". O checklist por lacre continua com essa pendência.") : null),
+      el("div", { style: "margin-top:10px" }, campo), msg, el("div", { class: "sit-botoes" }, conferir, btFechar()));
+    campo.focus();
+  }
   tela(el("button", { class: "voltar", onclick: telaInicio }, "‹ Voltar"),
     el("div", {}, el("h1", {}, "Qual checklist?"), el("p", { class: "sub" }, S.nome + " · " + t.nome + " · prazo até " + t.prazo.replace(":00", "h"))),
     faixa, caixa, aviso);
@@ -433,7 +474,9 @@ async function telaEscolha() {
   const relogio = setInterval(() => { if (!caixa.isConnected) return clearInterval(relogio); if (document.visibilityState === "visible") atualizar(); }, 60000);
 }
 
-function abrirChecklist(c, corrige) { S.corrige = corrige || null; S.ck = c; S.inicio = agoraISO(); S.cab = {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
+function abrirLacre(c, L, numero) { S.corrige = null; S.ck = c; S.modo = "lacre"; S.lacre = numero; S.lacreInfo = L; S.lacreNovo = "";
+  S.inicio = agoraISO(); S.cab = {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaFinal(); }
+function abrirChecklist(c, corrige) { S.corrige = corrige || null; S.modo = "item"; S.lacre = ""; S.lacreInfo = null; S.lacreNovo = ""; S.ck = c; S.inicio = agoraISO(); S.cab = {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
 
 function campoEntrada(id, tipo, ops, valor, aoMudar, rotulo) {
   if (tipo === "lista") return el("select", { id, onchange: e => aoMudar(e.target.value) }, el("option", { value: "" }, "Escolha"), opcoes(ops).map(o => el("option", { value: o, selected: o === valor }, o)));
@@ -525,6 +568,9 @@ function telaFinal() {
   const c = S.ck;
   const pin = el("input", { type: "password", id: "pin", inputmode: "numeric", autocomplete: "off", maxlength: "6", placeholder: "Sua senha de 6 números", oninput: e => { e.target.value = e.target.value.replace(/\D/g, ""); revalidar(); } });
   const decl = el("input", { type: "checkbox", id: "decl", onchange: () => revalidar() });
+  const porLacre = S.modo === "lacre", pedeLacreNovo = LACRE_CKS.includes(c.id) && !porLacre;
+  const lacreNovo = el("input", { type: "text", id: "lacre_novo", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: "Número do lacre novo", value: S.lacreNovo || "",
+    oninput: e => { S.lacreNovo = e.target.value; revalidar(); } });
   const erro = el("div", { class: "erro", hidden: true });
   /* Status final do equipamento: Operacional / Não operacional (Não operacional exige o motivo) */
   const motivo = el("div", { class: "desc", hidden: S.status !== "NOP" }, el("label", { for: "stm" }, "Por que não está operacional?"),
@@ -536,6 +582,7 @@ function telaFinal() {
     if (!S.status) f.push("Marque o status do equipamento: Operacional ou Não operacional.");
     else if (S.status === "NOP" && (S.statusMotivo || "").trim().length < 3) f.push("Escreva por que o equipamento não está operacional.");
     if (pin.value.length !== 6) f.push("Digite a sua senha de 6 números.");
+    if (pedeLacreNovo && !lacreNorm(lacreNovo.value)) f.push("Lacre a bolsa e informe o número do lacre novo.");
     if (!decl.checked) f.push("Marque a declaração de que você inspecionou pessoalmente.");
     return f; }
   function mostrar(f) { if (!f.length) { erro.hidden = true; return; } erro.replaceChildren("Antes de enviar:", el("ul", {}, f.map(t => el("li", {}, t)))); erro.hidden = false; }
@@ -555,19 +602,30 @@ function telaFinal() {
       plantao: chavePlantao(c, S.matricula, S.turno, S.inicio),
       correcao_de: S.corrige ? S.corrige.id : "", correcao_alerta: S.corrige ? S.corrige.alerta : "",
       senha_hash: hPin,
-      cabecalho: campos.map(cp => ({ campo_id: cp.id, rotulo: cp.rotulo, valor: S.cab[cp.id] || "" })),
-      tem_nao_conforme: itens.some(i => S.resp[i.id].sit === "N") || itens.some(i => i.tipo === "lista" && opcoes(i.texto_se).includes(S.resp[i.id].valor)),
-      respostas: itens.map(i => { const r = S.resp[i.id];
+      cabecalho: campos.map(cp => ({ campo_id: cp.id, rotulo: cp.rotulo, valor: S.cab[cp.id] || "" })).concat(
+        porLacre ? [{ campo_id: "modo", rotulo: "Modo", valor: "POR LACRE" }, { campo_id: "lacre", rotulo: "Lacre conferido", valor: S.lacre }].concat(
+          (S.lacreInfo || {}).alerta === "AMARELO" ? [{ campo_id: "pend", rotulo: "Pendências herdadas", valor: (S.lacreInfo.ncs || []).join("; ") }] : [])
+        : pedeLacreNovo ? [{ campo_id: "modo", rotulo: "Modo", valor: "ITEM POR ITEM" }, { campo_id: "lacre_novo", rotulo: "Lacre novo", valor: lacreNovo.value.trim() }] : []),
+      tem_nao_conforme: porLacre ? (S.lacreInfo || {}).alerta === "AMARELO" : itens.some(i => S.resp[i.id].sit === "N") || itens.some(i => i.tipo === "lista" && opcoes(i.texto_se).includes(S.resp[i.id].valor)),
+      respostas: porLacre ? [] : itens.map(i => { const r = S.resp[i.id];
         return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: r.qtd ?? "", situacao: r.sit ? SIT[r.sit] : (r.valor || ""), descricao: (r.desc || "").trim(), foto: r.foto || "", foto_em: r.fotoEm || "" }; }),
+      modo: porLacre ? "lacre" : "item", lacre: porLacre ? S.lacre : "", lacre_ncs: porLacre && (S.lacreInfo || {}).alerta === "AMARELO" ? (S.lacreInfo.ncs || []) : [],
+      lacre_novo: pedeLacreNovo ? lacreNovo.value.trim() : "",
       status_final: S.status === "NOP" ? "NÃO OPERACIONAL" : "OPERACIONAL", status_motivo: S.status === "NOP" ? (S.statusMotivo || "").trim() : "",
       foto_final: { tirada_em: S.fotoEm, origem: "camera_do_app", imagem: S.foto } };
     await filaSalvar({ id: payload.id, criado_em: fim, situacao: "aguardando", checklist_id: c.id, matricula: S.matricula, nome: S.nome, turno: S.turno, plantao: payload.plantao, resumo: c.nome + " · " + S.nome,
-      sit: { alerta: alertaDe(payload), motivo: payload.status_motivo, ncs: ncsDe(payload), correcao_de: payload.correcao_de }, payload });
+      sit: { alerta: alertaDe(payload), motivo: payload.status_motivo, ncs: porLacre ? payload.lacre_ncs : ncsDe(payload), correcao_de: payload.correcao_de }, payload });
+    if (LACRE_CKS.includes(c.id)) { const n = lacreNorm(porLacre ? payload.lacre : payload.lacre_novo), al = alertaDe(payload);   // o próximo do plantão já confere com este lacre
+      const novoL = { h: await sha256(n), alerta: al, ncs: al === "AMARELO" ? (porLacre ? payload.lacre_ncs : ncsDe(payload)) : [], nome: S.nome, em: fim };
+      await cfgSalvar("lacres", Object.assign({}, await lacresGuardados(), { [c.id]: novoL }));
+      await cfgSalvar("lacres_local_pend", Object.assign({}, (await cfgLer("lacres_local_pend")) || {}, { [c.id]: novoL })); }
     await atualizarChip(); enviarFila();
     if (!MODO_DEMO && fx.prov) telaCriarSenha(payload, hPin); else telaEnviado(payload);
   }
-  tela(el("button", { class: "voltar", onclick: telaItens }, "‹ Voltar aos itens"),
-    el("div", {}, el("h1", {}, "Foto e envio"), el("p", { class: "sub" }, c.nome + " · " + S.nome)),
+  tela(el("button", { class: "voltar", onclick: porLacre ? telaEscolha : telaItens }, porLacre ? "‹ Voltar" : "‹ Voltar aos itens"),
+    el("div", {}, el("h1", {}, "Foto e envio"), el("p", { class: "sub" }, c.nome + " · " + S.nome + (porLacre ? " · por lacre nº " + S.lacre : ""))),
+    porLacre ? el("div", { class: "sucesso" }, "✅ Lacre conferido: igual ao da última inspeção.") : null,
+    pedeLacreNovo ? el("div", { class: "bloco" }, el("h2", {}, "Lacre novo"), el("p", { class: "info", style: "margin:0" }, "Feche a bolsa com um lacre novo e digite o número dele. Sem o lacre novo, o checklist não é enviado."), lacreNovo) : null,
     el("div", { class: "bloco" }, el("h2", {}, "Foto do equipamento completo"),
       el("p", { class: "info", style: "margin:0" }, "Bata a foto agora, aqui no app. Não dá para usar foto da galeria."),
       el("div", { class: "foto-caixa" }, camera(S.foto, (d, em) => { S.foto = d; S.fotoEm = em; revalidar(); }))),
