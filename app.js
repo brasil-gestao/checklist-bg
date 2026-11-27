@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.5";
+const VERSAO_APP = "0.9.6";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -375,8 +375,13 @@ async function telaEscolha() {
   const faixa = el("p", { class: "info sit-faixa" }, "Conferindo no sistema o que já foi feito neste plantão…");
   const aviso = el("div", { class: "aviso", hidden: true });
   const caixa = el("div", { class: "lista-check" });
-  const mostrarAviso = (...f) => { aviso.replaceChildren(...f); aviso.hidden = false; aviso.scrollIntoView({ behavior: "smooth", block: "center" }); };
+  let cartaoAberto = null;                                           // a mensagem entra no lugar do cartão tocado
+  const fecharAviso = () => { aviso.hidden = true; if (cartaoAberto) cartaoAberto.hidden = false; cartaoAberto = null; };
+  const mostrarAviso = (cartao, ...f) => { fecharAviso(); aviso.replaceChildren(...f); if (cartao && cartao.isConnected) { cartao.after(aviso); cartao.hidden = true; cartaoAberto = cartao; }
+    aviso.hidden = false; aviso.scrollIntoView({ behavior: "smooth", block: "center" }); };
+  const btFechar = () => el("button", { class: "btn btn-sec", type: "button", style: "margin-top:12px", onclick: fecharAviso }, "Fechar");
   function desenhar(sit) {
+    if (aviso.parentNode === caixa) caixa.after(aviso); cartaoAberto = null; aviso.hidden = true;
     caixa.replaceChildren(...lista.map(c => {
       const n = CFG.itens.filter(i => i.checklist === c.id).length;
       const chave = chavePlantao(c, S.matricula, S.turno);
@@ -384,9 +389,10 @@ async function telaEscolha() {
       const meu = doCk.filter(x => x.plantao === chave).pop();      // o que vale para mim (por bombeiro: só o meu)
       const outros = c.por_bombeiro ? doCk.filter(x => x.plantao !== chave) : [];
       const dosOutros = outros.length ? el("div", { class: "det" }, "Já fizeram neste plantão: " + outros.map(x => primeiroNome(x.nome) + " " + hm(x.fim)).join(", ")) : null;
-      if (!meu) return el("button", { class: "cartao-check", onclick: async () => {   // confere de novo na hora de abrir
+      if (!meu) return el("button", { class: "cartao-check", onclick: async ev => {   // confere de novo na hora de abrir
+          const cartao = ev.currentTarget;
           if (navigator.onLine && !MODO_DEMO) { const s2 = await situacaoPlantao(prefixo, await buscarSituacao(prefixo));
-            if (s2.itens.some(x => x.plantao === chave)) { desenhar(s2); return mostrarAviso(el("strong", {}, c.nome + ": um colega acabou de fazer este checklist."), el("br"), "Veja a situação atualizada na lista."); } }
+            if (s2.itens.some(x => x.plantao === chave)) { desenhar(s2); return mostrarAviso(null, el("strong", {}, c.nome + ": um colega acabou de fazer este checklist."), el("br"), "Veja a situação atualizada na lista.", el("br"), btFechar()); } }
           abrirChecklist(c); } },
         el("div", {}, el("div", { class: "nome" }, c.nome), el("div", { class: "det pend" }, "⏳ Pendente – " + (c.por_bombeiro ? "você ainda não fez o seu" : "ninguém fez ainda")), el("div", { class: "det" }, n + " itens · " + c.quantos), dosOutros),
         el("span", { class: "seta", "aria-hidden": "true" }, "›"));
@@ -394,12 +400,12 @@ async function telaEscolha() {
       const quem = primeiroNome(meu.nome) + " às " + hm(meu.fim) + (meu.local ? " (ainda no celular, esperando sinal)" : "");
       const pend = meu.alerta === "VERMELHO" ? "Não operacional: " + (meu.motivo || "motivo não informado")
         : meu.alerta === "AMARELO" ? "Pendência: " + ((meu.ncs || []).slice(0, 3).join("; ") || "não conformidade") + ((meu.ncs || []).length > 3 ? " e mais " + (meu.ncs.length - 3) : "") : "";
-      const abrir = () => {
-        if (meu.alerta === "VERDE") return mostrarAviso(el("strong", {}, c.nome + ": já realizado neste plantão"), el("br"),
-          "Feito por " + quem + ". Não é preciso fazer de novo. Se o primeiro teve erro, fale com o supervisor.");
+      const abrir = ev => { const cartao = ev.currentTarget;
+        if (meu.alerta === "VERDE") return mostrarAviso(cartao, el("strong", {}, "🟢 " + c.nome + ": já realizado neste plantão"), el("br"),
+          "Feito por " + quem + ". Não é preciso fazer de novo. Se o primeiro teve erro, fale com o supervisor.", el("br"), btFechar());
         const sim = el("button", { class: "btn btn-pri", type: "button", onclick: () => abrirChecklist(c, meu) }, "Sim, vou corrigir");
-        const nao = el("button", { class: "btn btn-sec", type: "button", onclick: () => { aviso.hidden = true; } }, "Não");
-        mostrarAviso(el("strong", {}, bola + " " + c.nome + " – feito por " + quem), el("br"), pend, el("br"), el("br"),
+        const nao = el("button", { class: "btn btn-sec", type: "button", onclick: fecharAviso }, "Não");
+        mostrarAviso(cartao, el("strong", {}, bola + " " + c.nome + " – feito por " + quem), el("br"), pend, el("br"), el("br"),
           el("strong", {}, "Você vai corrigir a pendência?"), el("br"), "Se sim, você faz o checklist completo de novo, já com o problema resolvido.",
           el("div", { class: "sit-botoes" }, sim, nao));
       };
@@ -410,11 +416,11 @@ async function telaEscolha() {
   }
   tela(el("button", { class: "voltar", onclick: telaInicio }, "‹ Voltar"),
     el("div", {}, el("h1", {}, "Qual checklist?"), el("p", { class: "sub" }, S.nome + " · " + t.nome + " · prazo até " + t.prazo.replace(":00", "h"))),
-    faixa, aviso, caixa);
+    faixa, caixa, aviso);
   desenhar(await situacaoPlantao(prefixo, null));                  // primeiro: o que já se sabe (rápido, sem internet)
   async function atualizar() {
     const serv = await buscarSituacao(prefixo);
-    if (!caixa.isConnected) return;                                 // o bombeiro já saiu da tela
+    if (!caixa.isConnected || cartaoAberto) return;                 // saiu da tela ou está lendo uma mensagem
     const sit = await situacaoPlantao(prefixo, serv); desenhar(sit);
     faixa.classList.toggle("off", !sit.aoVivo);
     faixa.textContent = sit.aoVivo ? "Situação do plantão conferida no sistema às " + hm(sit.em) + "."
