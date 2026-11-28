@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.10";
+const VERSAO_APP = "0.9.11";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -346,12 +346,12 @@ async function buscarSituacao(prefixo) {
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
     const r = await fetch(ENDPOINT + "?acao=status&chave=" + encodeURIComponent(CHAVE) + "&prefixo=" + encodeURIComponent(prefixo), { cache: "no-store", signal: ctl.signal });
     clearTimeout(tm); const j = await r.json();
-    if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens, bunkers: j.bunkers || [] });
+    if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens, bunkers: j.bunkers || [], radios: j.radios || [] });
       if (j.lacres) { // o lacre de um checklist deste celular que ainda não saiu vale mais que o do sistema
         const fila = await filaListar(), pend = (await cfgLer("lacres_local_pend")) || {};
         Object.keys(pend).forEach(k => { if (!fila.some(r => r.checklist_id === k && r.situacao !== "enviado")) delete pend[k]; });
         await cfgSalvar("lacres_local_pend", pend); await cfgSalvar("lacres", Object.assign({}, j.lacres, pend)); }
-      return { em: agoraISO(), itens: j.itens, bunkers: j.bunkers || [], aoVivo: true }; }
+      return { em: agoraISO(), itens: j.itens, bunkers: j.bunkers || [], radios: j.radios || [], aoVivo: true }; }
   } catch (e) {}
   return null;
 }
@@ -366,17 +366,24 @@ async function situacaoPlantao(prefixo, servidor) {
   // a correção substitui o anterior; vale o mais recente de cada plantão
   const corrigidos = new Set(lista.map(x => x.correcao_de).filter(Boolean));
   /* app 0.9.9: bunkers numerados – o número fica travado até o fim do turno de quem pegou (7h→19h, 10h→22h, 19h→7h) */
-  const bunkers = (doServ.bunkers || []).slice(), bIds = new Set(bunkers.map(x => x.id));
-  for (const r of await filaListar()) { const p = r.payload || {}; if (r.checklist_id !== "BUNKER" || bIds.has(r.id) || !p.num_bunker) continue;
-    const ate = travaAte(r.turno, dataPlantao(r.turno, r.criado_em)); if (Date.now() >= ate) continue;
-    const st = r.sit || { alerta: alertaDe(p), motivo: p.status_motivo || "", ncs: ncsDe(p), correcao_de: p.correcao_de || "" };
-    bunkers.push(Object.assign({ id: r.id, num: p.num_bunker, matricula: r.matricula, nome: r.nome, fim: r.criado_em, turno: r.turno, ate: new Date(ate).toISOString(), local: r.situacao !== "enviado" }, st)); }
-  const corrB = new Set(bunkers.map(x => x.correcao_de).filter(Boolean));
-  return { em: doServ.em, aoVivo: !!(servidor && servidor.aoVivo), bunkers: bunkers.filter(x => !corrB.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))), itens: lista.filter(x => !corrigidos.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))) };
+  /* app 0.9.11: rádios 01–05 travados igual aos bunkers (mesmas horas) */
+  const fila = await filaListar(), trav = {};
+  for (const ck of Object.keys(NUMERADOS)) { const N = NUMERADOS[ck], arr = (doServ[N.chave] || []).slice(), bIds = new Set(arr.map(x => x.id));
+    for (const r of fila) { const p = r.payload || {}; if (r.checklist_id !== ck || bIds.has(r.id) || !p[N.campo]) continue;
+      const ate = travaAte(r.turno, dataPlantao(r.turno, r.criado_em)); if (Date.now() >= ate) continue;
+      const st = r.sit || { alerta: alertaDe(p), motivo: p.status_motivo || "", ncs: ncsDe(p), correcao_de: p.correcao_de || "" };
+      arr.push(Object.assign({ id: r.id, num: p[N.campo], matricula: r.matricula, nome: r.nome, fim: r.criado_em, turno: r.turno, ate: new Date(ate).toISOString(), local: r.situacao !== "enviado" }, st)); }
+    const corrB = new Set(arr.map(x => x.correcao_de).filter(Boolean));
+    trav[N.chave] = arr.filter(x => !corrB.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))); }
+  return Object.assign({ em: doServ.em, aoVivo: !!(servidor && servidor.aoVivo), itens: lista.filter(x => !corrigidos.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))) }, trav);
 }
 function travaAte(tid, ymd) { const fim = { T07: "19:00", T10: "22:00", T19: "07:00" }[tid] || "19:00", d = new Date(ymd + "T" + fim + ":00-03:00");
   if (tid === "T19") d.setDate(d.getDate() + 1); return d.getTime(); }
 const NUM_BUNKERS = ["01", "02", "03", "04", "05"];
+const RADIO_SN = { "01": "J368", "02": "00P7", "03": "6096", "04": "032S", "05": "03N2" };   // final do SN de cada rádio (Magno, 28/11)
+const NUMERADOS = {
+  BUNKER: { campo: "num_bunker", chave: "bunkers", oque: "bunker", nome: (c, n) => c.nome + " " + n, livre: "⏳ Livre – toque se este é o SEU bunker (número do capacete)" },
+  RADIO: { campo: "num_radio", chave: "radios", oque: "rádio", nome: (c, n) => "Rádio " + n + " – SN final " + (RADIO_SN[n] || "?"), livre: "⏳ Livre – toque se este é o rádio que está com você (confira o SN)" } };
 const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "";
 const hm = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); };
 const COR = { VERDE: ["ok", "🟢"], AMARELO: ["amarelo", "🟡"], VERMELHO: ["vermelho", "🔴"] };
@@ -393,7 +400,7 @@ const LACRE_CKS = Object.keys(LACRES_DEF);
 const lacreJunta = l => (l || []).map(x => lacreNorm(x)).join("");
 /* app 0.9.9 (kits novos, fase 2 parte 1): B = só verde/vermelho, perguntas Sim/Não, qualquer Não = Não operacional automático.
    A = verde escondido quando há item com problema (só "Operacional com alterações" ou "Não operacional"). */
-const CORES_B = ["KIT_BUSCA", "MACA_SKED", "KIT_CARROS", "BUNKER", "BUNKER_EXTRA", "KIT_ALTURA"];
+const CORES_B = ["KIT_BUSCA", "MACA_SKED", "KIT_CARROS", "BUNKER", "BUNKER_EXTRA", "KIT_ALTURA", "RADIO"];
 const CORES_A = ["KIT_CRISE", "KIT_START", "BOLSA_AZUL", "BOLSA_VERMELHA"];
 const SEM_FOTO = ["BUNKER_EXTRA"];
 const ehPasso = it => /^PASSO\b/i.test(String(it.nome || ""));
@@ -454,25 +461,25 @@ async function telaEscolha() {
         el("div", {}, el("div", { class: "nome" }, c.nome), el("div", { class: "det" }, bola + " " + quem), pend ? el("div", { class: "det pend" }, pend) : null, dosOutros),
         el("span", { class: "seta", "aria-hidden": "true" }, meu.alerta === "VERDE" ? "✓" : "!"));
     };
-    const cartoesBunker = c => NUM_BUNKERS.map(num => {
-      const nomeB = c.nome + " " + num, reg = (sit.bunkers || []).filter(x => x.num === num).pop();
+    const cartoesBunker = c => NUM_BUNKERS.map(num => { const N = NUMERADOS[c.id];
+      const nomeB = N.nome(c, num), reg = (sit[N.chave] || []).filter(x => x.num === num).pop();
       if (!reg) return el("button", { class: "cartao-check", onclick: async ev => {
           if (navigator.onLine && !MODO_DEMO) { const s2 = await situacaoPlantao(prefixo, await buscarSituacao(prefixo));
-            if ((s2.bunkers || []).some(x => x.num === num)) { desenhar(s2); return mostrarAviso(null, el("strong", {}, nomeB + ": um colega acabou de pegar este número."), el("br"), "Veja a situação atualizada na lista.", el("br"), btFechar()); } }
+            if ((s2[N.chave] || []).some(x => x.num === num)) { desenhar(s2); return mostrarAviso(null, el("strong", {}, nomeB + ": um colega acabou de pegar este número."), el("br"), "Veja a situação atualizada na lista.", el("br"), btFechar()); } }
           abrirChecklist(c, null, { num }); } },
-        el("div", {}, el("div", { class: "nome" }, nomeB), el("div", { class: "det pend" }, "⏳ Livre – toque se este é o SEU bunker (número do capacete)"), el("div", { class: "det" }, CFG.itens.filter(i => i.checklist === c.id).length + " itens")),
+        el("div", {}, el("div", { class: "nome" }, nomeB), el("div", { class: "det pend" }, N.livre), el("div", { class: "det" }, CFG.itens.filter(i => i.checklist === c.id).length + " itens")),
         el("span", { class: "seta", "aria-hidden": "true" }, "›"));
       const [cl, bola] = COR[reg.alerta] || COR.VERDE, ate = reg.ate ? hm(reg.ate) : "";
       const quem = primeiroNome(reg.nome) + " às " + hm(reg.fim) + (reg.local ? " (ainda no celular, esperando sinal)" : "");
       const pend = reg.alerta === "VERMELHO" ? "Não operacional: " + (reg.motivo || "motivo não informado") : reg.alerta === "AMARELO" ? "Pendência: " + ((reg.ncs || []).slice(0, 3).join("; ") || "não conformidade") : "";
       return el("button", { class: "cartao-check feito " + cl, "aria-disabled": reg.alerta === "VERDE" ? "true" : null, onclick: ev => { const cartao = ev.currentTarget;
-          if (reg.alerta === "VERDE") return mostrarAviso(cartao, el("strong", {}, "🟢 " + nomeB + ": já conferido"), el("br"), "Feito por " + quem + ". Este número fica travado" + (ate ? " até as " + ate : "") + ". Se este é o seu bunker, fale com o supervisor.", el("br"), btFechar());
+          if (reg.alerta === "VERDE") return mostrarAviso(cartao, el("strong", {}, "🟢 " + nomeB + ": já conferido"), el("br"), "Feito por " + quem + ". Este número fica travado" + (ate ? " até as " + ate : "") + ". Se este é o seu " + N.oque + ", fale com o supervisor.", el("br"), btFechar());
           mostrarAviso(cartao, el("strong", {}, bola + " " + nomeB + " – feito por " + quem), el("br"), pend, el("br"), el("br"), el("strong", {}, "Você vai corrigir a pendência?"), el("br"), "Se sim, você faz o checklist completo de novo, já com o problema resolvido.",
             el("div", { class: "sit-botoes" }, el("button", { class: "btn btn-pri", type: "button", onclick: () => abrirChecklist(c, reg, { num }) }, "Sim, vou corrigir"), el("button", { class: "btn btn-sec", type: "button", onclick: fecharAviso }, "Não"))); } },
         el("div", {}, el("div", { class: "nome" }, nomeB), el("div", { class: "det" }, bola + " " + quem + (ate ? " · travado até " + ate : "")), pend ? el("div", { class: "det pend" }, pend) : null),
         el("span", { class: "seta", "aria-hidden": "true" }, reg.alerta === "VERDE" ? "✓" : "!"));
     });
-    caixa.replaceChildren(...lista.flatMap(c => c.id === "BUNKER" ? cartoesBunker(c) : [cartaoDe(c)]));
+    caixa.replaceChildren(...lista.flatMap(c => NUMERADOS[c.id] ? cartoesBunker(c) : [cartaoDe(c)]));
   }
   async function perguntarModo(c, cartao) {
     const item = el("button", { class: "btn btn-sec", type: "button", onclick: () => abrirChecklist(c) }, "Item por item");
@@ -549,7 +556,7 @@ function abrirLacre(c, L, lista) { S.corrige = null; S.ck = c; S.modo = "lacre";
   telaFinal(); }
 function abrirChecklist(c, corrige, op) { op = op || {}; S.corrige = corrige || null; S.modo = "item"; S.lacre = ""; S.lacreLista = null; S.lacreInfo = null; S.lacreNovo = "";
   S.parcial = op.parcial || null; S.lacrePend = op.pend || null; S.lacreKeep = op.keep || null; S.lacresNovos = []; S.numFixo = op.num || (corrige && corrige.num) || "";
-  S.ck = c; S.inicio = agoraISO(); S.cab = S.numFixo ? { num_bunker: S.numFixo } : {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
+  S.ck = c; S.inicio = agoraISO(); S.cab = S.numFixo && NUMERADOS[c.id] ? { [NUMERADOS[c.id].campo]: S.numFixo } : {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
 
 function campoEntrada(id, tipo, ops, valor, aoMudar, rotulo) {
   if (tipo === "lista") return el("select", { id, onchange: e => aoMudar(e.target.value) }, el("option", { value: "" }, "Escolha"), opcoes(ops).map(o => el("option", { value: o, selected: o === valor }, o)));
@@ -558,9 +565,11 @@ function campoEntrada(id, tipo, ops, valor, aoMudar, rotulo) {
   return el("textarea", { id, oninput: e => aoMudar(e.target.value), "aria-label": rotulo }, valor || "");
 }
 
-const itensDoCk = c => CFG.itens.filter(i => i.checklist === c.id && (!S.parcial || S.parcial(i) || ehFora(i)));
+const itensDoCk = c => CFG.itens.filter(i => i.checklist === c.id && (!S.parcial || S.parcial(i) || ehFora(i)))
+  .map(i => String(i.nome || "").includes("{SN}") ? Object.assign({}, i, { nome: i.nome.split("{SN}").join(RADIO_SN[S.numFixo] || "?") }) : i);   // 0.9.11: SN do rádio escolhido
+const ehSN = it => /(^|;)\s*sn\s*($|;)/i.test(String(it.opcoes || ""));
 function telaItens() {
-  const c = S.ck, itens = itensDoCk(c), campos = (CFG.campos || []).filter(f => f.checklist === c.id && !(S.numFixo && f.id === "num_bunker"));
+  const c = S.ck, itens = itensDoCk(c), campos = (CFG.campos || []).filter(f => f.checklist === c.id && !(S.numFixo && NUMERADOS[c.id] && f.id === NUMERADOS[c.id].campo));
   const prog = el("span", { class: "progresso" });
   const resumo = el("div", { class: "erro", hidden: true });
   const caixas = {};
@@ -615,7 +624,10 @@ function telaItens() {
       const rot = CORES_B.includes(c.id) ? ROT_B : SIT, passo = ehPasso(it), na3 = !passo && itemNA(c, it);
       const botoes = (passo ? [["C", "ok"]] : [["C", "ok"], ["N", "nc"]].concat(na3 ? [["A", "na"]] : [])).map(([v, cl]) =>
         el("button", { class: cl, type: "button", "data-v": v, "aria-pressed": String(r.sit === v), onclick: () => escolher(v) }, passo ? "Feito ✔" : rot[v]));
-      function escolher(v) { r.sit = v; botoes.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
+      function escolher(v) {
+        if (v === "N" && ehSN(it)) { r.sit = ""; botoes.forEach(b => b.setAttribute("aria-pressed", "false")); card.classList.remove("ok", "nc");   // 0.9.11: SN diferente = cartão errado, não é defeito
+          msg.textContent = "Este não é o Rádio " + S.numFixo + ". Toque em ‹ Trocar de checklist e escolha o cartão do rádio que está com você (confira o final do SN embaixo da bateria)."; msg.hidden = false; return; }
+        r.sit = v; botoes.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
         card.classList.toggle("ok", v === "C"); card.classList.toggle("nc", v === "N"); card.classList.toggle("na", v === "A");
         desc.hidden = v !== "N"; if (v === "N") desc.querySelector("textarea").focus(); atualizar(); }
       const sit = el("div", { class: "sit" + (na3 ? " tres" : "") }, botoes);
@@ -635,7 +647,7 @@ function telaItens() {
     el("button", { class: "voltar", style: "display:inline;color:inherit;text-decoration:underline", onclick: telaEscolha }, "descarte e troque"), ".");
   tela(el("button", { class: "voltar", onclick: () => { if (Object.values(S.resp).some(r => r.qtd || r.sit || r.valor) || Object.keys(S.cab).length) aviso.hidden = false; else telaEscolha(); } }, "‹ Trocar de checklist"),
     aviso,
-    el("div", {}, el("h1", {}, c.nome), el("p", { class: "sub" }, S.modo === "lacre" ? "✅ Lacres conferidos. Agora confira o que fica do lado de fora da bolsa." : (c.orientacao || ""))),
+    el("div", {}, el("h1", {}, S.numFixo && NUMERADOS[c.id] ? NUMERADOS[c.id].nome(c, S.numFixo) : c.nome), el("p", { class: "sub" }, S.modo === "lacre" ? "✅ Lacres conferidos. Agora confira o que fica do lado de fora da bolsa." : (c.orientacao || ""))),
     el("div", { class: "bloco data-fixa" }, el("span", { class: "info" }, "Inspeção iniciada em"), el("strong", {}, horaCompleta(S.inicio))),
     resumo, ...cabCards, ...corpo);
   barra(prog, el("button", { class: "btn btn-pri", onclick: () => conferir() }, "Ir para a foto e envio"));
@@ -707,7 +719,7 @@ function telaFinal() {
       respostas: itens.map(i => { const r = S.resp[i.id];
         return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: ehFora(i) && r.sit === "N" ? "funcionando: " + (r.qtdOk || "0") : r.qtd ?? "", situacao: r.sit ? SIT[r.sit] : (r.valor || ""), descricao: (r.desc || "").trim(), foto: r.foto || "", foto_em: r.fotoEm || "" }; }),
       modo: porLacre ? "lacre" : "item", lacre: porLacre ? S.lacre : "", lacre_ncs: porLacre && (S.lacreInfo || {}).alerta === "AMARELO" ? (S.lacreInfo.ncs || []) : [],
-      lacre_novo: pedeLacreNovo ? listaLacres().join(", ") : "", lacres_lista: porLacre ? (S.lacreLista || []) : pedeLacreNovo ? listaLacres() : [], num_bunker: S.numFixo || "",
+      lacre_novo: pedeLacreNovo ? listaLacres().join(", ") : "", lacres_lista: porLacre ? (S.lacreLista || []) : pedeLacreNovo ? listaLacres() : [], num_bunker: c.id === "BUNKER" ? S.numFixo || "" : "", num_radio: c.id === "RADIO" ? S.numFixo || "" : "",
       status_final: S.status === "NOP" ? "NÃO OPERACIONAL" : "OPERACIONAL", status_motivo: S.status === "NOP" ? (S.statusMotivo || "").trim() : "",
       foto_final: { tirada_em: S.fotoEm, origem: "camera_do_app", imagem: S.foto } };
     await filaSalvar({ id: payload.id, criado_em: fim, situacao: "aguardando", checklist_id: c.id, matricula: S.matricula, nome: S.nome, turno: S.turno, plantao: payload.plantao, resumo: c.nome + " · " + S.nome,
