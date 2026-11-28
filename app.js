@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.11";
+const VERSAO_APP = "0.9.12";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -93,6 +93,20 @@ async function enviarFila() {
   } finally { enviando = false; atualizarChip(); }
 }
 window.addEventListener("online", enviarFila);
+/* 0.9.12: botão Atualizar no topo (pedido do Magno) – envia a fila, baixa a lista nova e busca no sistema o que já foi feito */
+let atualizarTela = null;
+async function botaoAtualizar(bt) {
+  if (bt.disabled) return; bt.disabled = true; bt.textContent = "⏳ Atualizando…";
+  try { await enviarFila();
+    if (atualizarTela && atualizarTela.vivo()) { const antes = CFG && CFG.versao_lista; await atualizarLista(); textoFaixa();   // só na tela da lista (nunca no meio de um checklist)
+      if (CFG && CFG.versao_lista !== antes) await telaEscolha(); else await atualizarTela.run(); }
+    try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) reg.update(); } catch (e) {}
+    bt.textContent = navigator.onLine ? "✓ Atualizado " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "Sem internet";
+  } catch (e) { bt.textContent = "Tente de novo"; }
+  setTimeout(() => { bt.textContent = "🔄 Atualizar"; bt.disabled = false; }, 2500);
+}
+document.addEventListener("DOMContentLoaded", () => { const b = $("#btAtualizar"); if (b) b.onclick = () => botaoAtualizar(b); });
+{ const b = document.getElementById("btAtualizar"); if (b) b.onclick = () => botaoAtualizar(b); }
 
 /* ===== Câmera (foto só tirada na hora, dentro do app) ===== */
 let fluxo = null;
@@ -543,6 +557,7 @@ async function telaEscolha() {
     faixa.textContent = sit.aoVivo ? "Situação do plantão conferida no sistema às " + hm(sit.em) + "."
       : "Sem conexão com o sistema" + (sit.em ? " (última conferência às " + hm(sit.em) + ")" : "") + ". Antes de começar, confirme com a equipe se o checklist já foi feito.";
   }
+  atualizarTela = { vivo: () => caixa.isConnected, run: atualizar };
   await atualizar();
   // app parado nesta tela ou voltando do segundo plano: confere de novo
   const aoVoltar = () => { if (!caixa.isConnected) return document.removeEventListener("visibilitychange", aoVoltar); if (document.visibilityState === "visible") atualizar(); };
