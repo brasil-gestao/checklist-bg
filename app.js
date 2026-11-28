@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.12";
+const VERSAO_APP = "0.9.13";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -417,6 +417,8 @@ const lacreJunta = l => (l || []).map(x => lacreNorm(x)).join("");
 const CORES_B = ["KIT_BUSCA", "MACA_SKED", "KIT_CARROS", "BUNKER", "BUNKER_EXTRA", "KIT_ALTURA", "RADIO"];
 const CORES_A = ["KIT_CRISE", "KIT_START", "BOLSA_AZUL", "BOLSA_VERMELHA"];
 const SEM_FOTO = ["BUNKER_EXTRA"];
+/* 0.9.13 (Magno 02:28): perguntas Sim/Não, mas com algum Não o bombeiro escolhe 🟡 Operacional com alterações ou 🔴 Não operacional (ex.: rádio sem a tecla do PTT que ainda funciona) */
+const ESCOLHE_B = ["RADIO"];
 const ehPasso = it => /^PASSO\b/i.test(String(it.nome || ""));
 const itemNA = (c, it) => c.na || /(^|;)\s*na\s*($|;)/i.test(String(it.opcoes || ""));
 /* app 0.9.10: item "fora" (opções da planilha = fora) fica FORA da bolsa lacrada (ex.: lanternas do Kit de Busca).
@@ -692,8 +694,9 @@ function telaFinal() {
   const corB0 = CORES_B.includes(c.id), corA = !porLacre && CORES_A.includes(c.id), semFoto = SEM_FOTO.includes(c.id);
   /* 0.9.10: no padrão B, problema dentro da bolsa ou item de fora com 0 funcionando = vermelho automático;
      só item de fora com problema (1 ou mais funcionando) = o bombeiro escolhe amarelo ou vermelho. */
-  const foraEscolhe = corB0 && ncFora.length > 0 && !ncDentro.length && !foraZero.length;
-  const vermB = corB0 && (ncDentro.length > 0 || foraZero.length > 0);
+  const escolheB = ESCOLHE_B.includes(c.id);
+  const foraEscolhe = corB0 && (escolheB ? temNC : ncFora.length > 0 && !ncDentro.length && !foraZero.length);
+  const vermB = corB0 && !escolheB && (ncDentro.length > 0 || foraZero.length > 0);
   const corB = corB0 && !foraEscolhe && (!porLacre || vermB);
   const corAmarela = (corA && temNC) || foraEscolhe;
   if (corB || (corA && !temNC)) { S.status = vermB ? "NOP" : "OP"; S.statusMotivo = vermB ? "Itens com NÃO: " + listaNC.join("; ") : ""; }
