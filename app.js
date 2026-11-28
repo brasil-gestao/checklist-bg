@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.16";
+const VERSAO_APP = "0.9.17";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -346,7 +346,7 @@ function dataPlantao(turnoId, iso) {
   if (d.getHours() * 60 + d.getMinutes() < h * 60 + (m || 0) - 120) d.setDate(d.getDate() - 1);
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
-function chavePlantao(c, matricula, turnoId, iso) { return [S.contrato, dataPlantao(turnoId, iso), turnoId, c.id].concat(c.por_bombeiro ? [matricula] : []).join("|"); }
+function chavePlantao(c, matricula, turnoId, iso) { return [S.contrato, dataPlantao(turnoId, iso), turnoId, c.id].concat(c.id === "RADIO" && S.numFixo ? ["R" + S.numFixo] : c.por_bombeiro ? [matricula] : []).join("|"); }   // 0.9.17: rádio conta por número (um bombeiro pode fazer mais de um)
 
 /* ===== Situação do plantão (app 0.9.5) =====
    O que já foi feito no plantão vem do sistema (todos os celulares) + da fila deste celular (ainda sem sinal).
@@ -587,6 +587,9 @@ function campoEntrada(id, tipo, ops, valor, aoMudar, rotulo) {
 const itensDoCk = c => CFG.itens.filter(i => i.checklist === c.id && (!S.parcial || S.parcial(i) || ehFora(i)))
   .map(i => String(i.nome || "").includes("{SN}") ? Object.assign({}, i, { nome: i.nome.split("{SN}").join(RADIO_SN[S.numFixo] || "?") }) : i);   // 0.9.11: SN do rádio escolhido
 /* 0.9.15 (Magno 02:56): item com opcoes "corta" (pressão do cilindro) respondido NÃO pula o resto do checklist – sem pressão não tem teste; fica Não operacional */
+/* 0.9.17 (Magno 10:54): item com mais de 1 unidade "(NN)" e com problema → "Quantos estão com problema?" (vale para todos os checklists) */
+const qtdTotal = it => Number((String(it.nome || "").match(/\((\d+)\)/) || [])[1] || 0);
+const pedeQtdProb = it => qtdTotal(it) > 1 && !ehFora(it);
 const ehCorta = it => /(^|;)\s*corta\s*($|;)/i.test(String(it.opcoes || ""));
 const ehSN = it => /(^|;)\s*sn\s*($|;)/i.test(String(it.opcoes || ""));
 function telaItens() {
@@ -603,6 +606,8 @@ function telaItens() {
       if (it.tipo === "quantidade_status" && r.sit === "C" && r.qtd === "0") f.push("Quantidade zero não pode ser Conforme. Se está faltando, marque Não conforme e descreva.");
       if (r.sit === "N" && (r.desc || "").trim().length < 3) f.push(CORES_B.includes(c.id) ? "Descreva o que está acontecendo." : "Descreva a não conformidade.");
       if (r.sit === "N" && ehFora(it) && (r.qtdOk === undefined || r.qtdOk === "")) f.push("Diga quantas estão funcionando.");
+      if (r.sit === "N" && pedeQtdProb(it) && !(Number(r.qtdProb) >= 1)) f.push("Diga quantos estão com problema.");
+      if (r.sit === "N" && pedeQtdProb(it) && Number(r.qtdProb) > qtdTotal(it)) f.push("São " + qtdTotal(it) + " no total: o número com problema não pode ser maior.");
       if (r.sit === "N" && c.foto_nc && !r.foto) f.push("Bata a foto da não conformidade.");
     } else if (it.tipo === "lista") {
       if (!r.valor) f.push("Escolha uma opção.");
@@ -640,6 +645,9 @@ function telaItens() {
       const desc = el("div", { class: "desc", hidden: r.sit !== "N" },
         el("label", { for: "d_" + it.id }, "Descreva a não conformidade"),
         el("textarea", { id: "d_" + it.id, placeholder: "Ex.: falta 1 unidade; peça rasgada; cilindro vazio", oninput: e => { r.desc = e.target.value; atualizar(); } }, r.desc || ""), fotoNc,
+        pedeQtdProb(it) ? el("label", { for: "p_" + it.id }, "Quantos estão com problema? (são " + qtdTotal(it) + " no total)") : null,
+        pedeQtdProb(it) ? el("input", { id: "p_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", placeholder: "Só números", value: r.qtdProb ?? "",
+          oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 3); r.qtdProb = e.target.value; atualizar(); } }) : null,
         ehFora(it) ? el("label", { for: "f_" + it.id }, "Quantas estão funcionando?") : null,
         ehFora(it) ? el("input", { id: "f_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", placeholder: "Só números (0 se nenhuma)", value: r.qtdOk ?? "",
           oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 3); r.qtdOk = e.target.value; atualizar(); } }) : null);
@@ -699,7 +707,7 @@ function telaFinal() {
   const motivo = el("div", { class: "desc", hidden: S.status !== "NOP" }, el("label", { for: "stm" }, "Por que não está operacional?"),
     el("textarea", { id: "stm", placeholder: "Ex.: ambulância sem combustível; cilindro de O2 vazio", oninput: e => { S.statusMotivo = e.target.value; revalidar(); } }, S.statusMotivo || ""));
   const itensF = porLacre ? CFG.itens.filter(i => i.checklist === c.id && ehFora(i)) : itensDoCk(c), ehNC = i => (S.resp[i.id] || {}).sit === "N";
-  const textoNC = i => i.nome + ((S.resp[i.id].desc || "").trim() ? " (" + S.resp[i.id].desc.trim() + ")" : "") + (ehFora(i) ? " – funcionando: " + (S.resp[i.id].qtdOk || "0") : "");
+  const textoNC = i => i.nome + ((S.resp[i.id].desc || "").trim() ? " (" + S.resp[i.id].desc.trim() + ")" : "") + (ehFora(i) ? " – funcionando: " + (S.resp[i.id].qtdOk || "0") : "") + (pedeQtdProb(i) && S.resp[i.id].qtdProb ? " – " + S.resp[i.id].qtdProb + " de " + qtdTotal(i) + " com problema" : "");
   const ncDentro = porLacre ? [] : itensF.filter(i => ehNC(i) && !ehFora(i)), ncFora = itensF.filter(i => ehNC(i) && ehFora(i));
   const foraZero = ncFora.filter(i => !Number(S.resp[i.id].qtdOk || 0));
   const temNC = ncDentro.length + ncFora.length > 0;
@@ -748,7 +756,7 @@ function telaFinal() {
         : pedeLacreNovo ? [{ campo_id: "modo", rotulo: "Modo", valor: "ITEM POR ITEM" }, { campo_id: "lacre_novo", rotulo: DL.length > 1 ? "Lacres (novos e conferidos)" : "Lacre novo", valor: listaLacres().join(", ") }] : []),
       tem_nao_conforme: porLacre ? (S.lacreInfo || {}).alerta === "AMARELO" || itens.some(i => S.resp[i.id].sit === "N") : itens.some(i => S.resp[i.id].sit === "N") || itens.some(i => i.tipo === "lista" && opcoes(i.texto_se).includes(S.resp[i.id].valor)),
       respostas: itens.map(i => { const r = S.resp[i.id];
-        return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: ehFora(i) && r.sit === "N" ? "funcionando: " + (r.qtdOk || "0") : r.qtd ?? "", situacao: r.pulado ? "Não feito" : r.sit ? SIT[r.sit] : (r.valor || ""), descricao: r.pulado ? "Pulado: cilindro sem pressão" : (r.desc || "").trim(), foto: r.foto || "", foto_em: r.fotoEm || "" }; }),
+        return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: ehFora(i) && r.sit === "N" ? "funcionando: " + (r.qtdOk || "0") : r.qtd ?? "", situacao: r.pulado ? "Não feito" : r.sit ? SIT[r.sit] : (r.valor || ""), descricao: r.pulado ? "Pulado: cilindro sem pressão" : (r.desc || "").trim(), com_problema: r.sit === "N" && pedeQtdProb(i) ? String(r.qtdProb || "") : "", foto: r.foto || "", foto_em: r.fotoEm || "" }; }),
       modo: porLacre ? "lacre" : "item", lacre: porLacre ? S.lacre : "", lacre_ncs: porLacre && (S.lacreInfo || {}).alerta === "AMARELO" ? (S.lacreInfo.ncs || []) : [],
       lacre_novo: pedeLacreNovo ? listaLacres().join(", ") : "", lacres_lista: porLacre ? (S.lacreLista || []) : pedeLacreNovo ? listaLacres() : [], num_bunker: c.id === "BUNKER" ? S.numFixo || "" : "", num_radio: c.id === "RADIO" ? S.numFixo || "" : "",
       status_final: S.status === "NOP" ? "NÃO OPERACIONAL" : "OPERACIONAL", status_motivo: S.status === "NOP" ? (S.statusMotivo || "").trim() : "",
