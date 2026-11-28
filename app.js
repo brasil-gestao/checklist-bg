@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.13";
+const VERSAO_APP = "0.9.14";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -405,12 +405,14 @@ const COR = { VERDE: ["ok", "🟢"], AMARELO: ["amarelo", "🟡"], VERMELHO: ["v
 /* app 0.9.9: lacres de cada kit. r = rótulo do lacre; b = bloco de itens daquela bolsa; i = item daquele volume (para conferir só a bolsa cujo lacre não bateu). */
 const LACRES_DEF = {
   BOLSA_AZUL: [{ r: "Lacre da bolsa" }], BOLSA_VERMELHA: [{ r: "Lacre da bolsa" }],
-  KIT_START: [{ r: "Bolsa de triagem vermelha – lacre 1", b: "Bolsa de triagem vermelha" }, { r: "Bolsa de triagem vermelha – lacre 2", b: "Bolsa de triagem vermelha" },
-    { r: "Tenda 1 (bolsa preta)", i: "KIT_START_01" }, { r: "Tenda 2 (bolsa preta)", i: "KIT_START_02" }],
+  KIT_START: [{ r: "Lacre 1 – Bolsa de triagem vermelha", b: "Bolsa de triagem vermelha" }, { r: "Lacre 2 – Bolsa de triagem vermelha", b: "Bolsa de triagem vermelha" },
+    { r: "Lacre 3 – Tenda", i: "KIT_START_01" }, { r: "Lacre 4 – Tenda", i: "KIT_START_02" }],   // 0.9.14 (Magno 02:41): nomes como a equipe fala
   KIT_BUSCA: [{ r: "Lacre 1 da bolsa laranja" }, { r: "Lacre 2 da bolsa laranja" }],
   MACA_SKED: [{ r: "Lacre 1 da bolsa verde" }, { r: "Lacre 2 da bolsa verde" }, { r: "Lacre 3 da bolsa verde" }],
   KIT_CARROS: [{ r: "Bolsa Fire Blanket", i: "KIT_CARROS_01" }, { r: "Caixa vermelha e preta (F-500)", i: "KIT_CARROS_02" }, { r: "Extintor F-500 reserva nº 1", i: "KIT_CARROS_03" }, { r: "Extintor F-500 reserva nº 2", i: "KIT_CARROS_04" }] };
 const LACRE_CKS = Object.keys(LACRES_DEF);
+/* 0.9.14: rótulo de cada campo de lacre diz de qual bolsa/volume ele é (Lacre N – onde fica) */
+const rotLacre = (d, i) => /^lacre\s*\d/i.test(d.r) ? d.r : "Lacre " + (i + 1) + " – " + d.r;
 const lacreJunta = l => (l || []).map(x => lacreNorm(x)).join("");
 /* app 0.9.9 (kits novos, fase 2 parte 1): B = só verde/vermelho, perguntas Sim/Não, qualquer Não = Não operacional automático.
    A = verde escondido quando há item com problema (só "Operacional com alterações" ou "Não operacional"). */
@@ -510,7 +512,7 @@ async function telaEscolha() {
     if (!L || !L.h) return irItem("Ainda não há lacre registrado para " + (varios ? "este kit" : "esta bolsa") + (navigator.onLine ? "" : " neste celular (sem internet)") + ". Faça o checklist item por item e, no final, informe " + (varios ? "os números dos lacres novos." : "o número do lacre novo."));
     if (L.alerta === "VERMELHO") return irItem("🔴 A última inspeção ficou NÃO OPERACIONAL. Não dá para conferir por lacre: faça o checklist item por item.");
     let tentativas = 0; const digitados = [];
-    const campos = D.map((d, i) => el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: varios ? "Lacre " + (i + 1) : "Número do lacre" }));
+    const campos = D.map((d, i) => el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: varios ? "Número do lacre" : "Número do lacre" }));
     const msg = el("p", { class: "info", style: "margin:8px 0 0", hidden: true });
     const conferir = el("button", { class: "btn btn-pri", type: "button", onclick: async () => {
       const vals = campos.map(f => f.value.trim());
@@ -544,7 +546,7 @@ async function telaEscolha() {
         ". Confira e digite de novo (tentativa " + tentativas + " de 3)."; msg.hidden = false; errDig.forEach(k => { campos[k].value = ""; }); campos[errDig[0]].focus(); } }, "Conferir lacre" + (varios ? "s" : ""));
     mostrarAviso(cartao, el("strong", {}, c.nome + " – por lacre"), el("br"), varios ? "Digite o número de cada lacre, em qualquer ordem." : "Digite o número do lacre que está na bolsa.",
       (L.alerta === "AMARELO" ? el("p", { class: "info", style: "margin:8px 0 0" }, "🟡 A última inspeção teve pendência: " + ((L.ncs || []).join("; ") || "não conformidade") + ". O checklist por lacre continua com essa pendência.") : null),
-      el("div", { style: "margin-top:10px;display:grid;gap:8px" }, campos.map((f, i) => varios ? el("label", { class: "rot" }, "Lacre " + (i + 1), f) : f)), msg, el("div", { class: "sit-botoes" }, conferir, btFechar()));
+      el("div", { style: "margin-top:10px;display:grid;gap:8px" }, campos.map((f, i) => varios ? el("label", { class: "rot" }, rotLacre(D[i], i), f) : f)), msg, el("div", { class: "sit-botoes" }, conferir, btFechar()));
     campos[0].focus();
   }
   tela(el("button", { class: "voltar", onclick: telaInicio }, "‹ Voltar"),
@@ -678,7 +680,7 @@ function telaFinal() {
   const decl = el("input", { type: "checkbox", id: "decl", onchange: () => revalidar() });
   const porLacre = S.modo === "lacre", pedeLacreNovo = LACRE_CKS.includes(c.id) && !porLacre;
   const DL = LACRES_DEF[c.id] || [], pendL = S.lacrePend || DL.map((d, i) => i);
-  const camposNovo = pendL.map(i => el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: DL.length > 1 ? DL[i].r + " – lacre novo" : "Número do lacre novo", value: S.lacresNovos[i] || "",
+  const camposNovo = pendL.map(i => el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: DL.length > 1 ? rotLacre(DL[i], i) + " (número novo)" : "Número do lacre novo", value: S.lacresNovos[i] || "",
     oninput: e => { S.lacresNovos[i] = e.target.value; revalidar(); } }));
   const listaLacres = () => DL.map((d, i) => pendL.includes(i) ? (S.lacresNovos[i] || "").trim() : ((S.lacreKeep || [])[i] || "").trim());
   const erro = el("div", { class: "erro", hidden: true });
