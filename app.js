@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.8";
+const VERSAO_APP = "0.9.9";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -346,12 +346,12 @@ async function buscarSituacao(prefixo) {
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
     const r = await fetch(ENDPOINT + "?acao=status&chave=" + encodeURIComponent(CHAVE) + "&prefixo=" + encodeURIComponent(prefixo), { cache: "no-store", signal: ctl.signal });
     clearTimeout(tm); const j = await r.json();
-    if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens });
+    if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens, bunkers: j.bunkers || [] });
       if (j.lacres) { // o lacre de um checklist deste celular que ainda não saiu vale mais que o do sistema
         const fila = await filaListar(), pend = (await cfgLer("lacres_local_pend")) || {};
         Object.keys(pend).forEach(k => { if (!fila.some(r => r.checklist_id === k && r.situacao !== "enviado")) delete pend[k]; });
         await cfgSalvar("lacres_local_pend", pend); await cfgSalvar("lacres", Object.assign({}, j.lacres, pend)); }
-      return { em: agoraISO(), itens: j.itens, aoVivo: true }; }
+      return { em: agoraISO(), itens: j.itens, bunkers: j.bunkers || [], aoVivo: true }; }
   } catch (e) {}
   return null;
 }
@@ -365,13 +365,40 @@ async function situacaoPlantao(prefixo, servidor) {
   }
   // a correção substitui o anterior; vale o mais recente de cada plantão
   const corrigidos = new Set(lista.map(x => x.correcao_de).filter(Boolean));
-  return { em: doServ.em, aoVivo: !!(servidor && servidor.aoVivo), itens: lista.filter(x => !corrigidos.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))) };
+  /* app 0.9.9: bunkers numerados – o número fica travado até o fim do turno de quem pegou (7h→19h, 10h→22h, 19h→7h) */
+  const bunkers = (doServ.bunkers || []).slice(), bIds = new Set(bunkers.map(x => x.id));
+  for (const r of await filaListar()) { const p = r.payload || {}; if (r.checklist_id !== "BUNKER" || bIds.has(r.id) || !p.num_bunker) continue;
+    const ate = travaAte(r.turno, dataPlantao(r.turno, r.criado_em)); if (Date.now() >= ate) continue;
+    const st = r.sit || { alerta: alertaDe(p), motivo: p.status_motivo || "", ncs: ncsDe(p), correcao_de: p.correcao_de || "" };
+    bunkers.push(Object.assign({ id: r.id, num: p.num_bunker, matricula: r.matricula, nome: r.nome, fim: r.criado_em, turno: r.turno, ate: new Date(ate).toISOString(), local: r.situacao !== "enviado" }, st)); }
+  const corrB = new Set(bunkers.map(x => x.correcao_de).filter(Boolean));
+  return { em: doServ.em, aoVivo: !!(servidor && servidor.aoVivo), bunkers: bunkers.filter(x => !corrB.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))), itens: lista.filter(x => !corrigidos.has(x.id) && (ehTeste(S.matricula) || !ehTeste(x.matricula))).sort((a, b) => String(a.fim).localeCompare(String(b.fim))) };
 }
+function travaAte(tid, ymd) { const fim = { T07: "19:00", T10: "22:00", T19: "07:00" }[tid] || "19:00", d = new Date(ymd + "T" + fim + ":00-03:00");
+  if (tid === "T19") d.setDate(d.getDate() + 1); return d.getTime(); }
+const NUM_BUNKERS = ["01", "02", "03", "04", "05"];
 const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "";
 const hm = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); };
 const COR = { VERDE: ["ok", "🟢"], AMARELO: ["amarelo", "🟡"], VERMELHO: ["vermelho", "🔴"] };
 /* ===== Lacre das bolsas (app 0.9.8) ===== */
-const LACRE_CKS = ["BOLSA_AZUL", "BOLSA_VERMELHA"];
+/* app 0.9.9: lacres de cada kit. r = rótulo do lacre; b = bloco de itens daquela bolsa; i = item daquele volume (para conferir só a bolsa cujo lacre não bateu). */
+const LACRES_DEF = {
+  BOLSA_AZUL: [{ r: "Lacre da bolsa" }], BOLSA_VERMELHA: [{ r: "Lacre da bolsa" }],
+  KIT_START: [{ r: "Bolsa de triagem vermelha – lacre 1", b: "Bolsa de triagem vermelha" }, { r: "Bolsa de triagem vermelha – lacre 2", b: "Bolsa de triagem vermelha" },
+    { r: "Tenda 1 (bolsa preta)", i: "KIT_START_01" }, { r: "Tenda 2 (bolsa preta)", i: "KIT_START_02" }],
+  KIT_BUSCA: [{ r: "Lacre 1 da bolsa laranja" }, { r: "Lacre 2 da bolsa laranja" }],
+  MACA_SKED: [{ r: "Lacre 1 da bolsa verde" }, { r: "Lacre 2 da bolsa verde" }, { r: "Lacre 3 da bolsa verde" }],
+  KIT_CARROS: [{ r: "Bolsa Fire Blanket", i: "KIT_CARROS_01" }, { r: "Caixa vermelha e preta (F-500)", i: "KIT_CARROS_02" }, { r: "Extintor F-500 reserva nº 1", i: "KIT_CARROS_03" }, { r: "Extintor F-500 reserva nº 2", i: "KIT_CARROS_04" }] };
+const LACRE_CKS = Object.keys(LACRES_DEF);
+const lacreJunta = l => (l || []).map(x => lacreNorm(x)).join("");
+/* app 0.9.9 (kits novos, fase 2 parte 1): B = só verde/vermelho, perguntas Sim/Não, qualquer Não = Não operacional automático.
+   A = verde escondido quando há item com problema (só "Operacional com alterações" ou "Não operacional"). */
+const CORES_B = ["KIT_BUSCA", "MACA_SKED", "KIT_CARROS", "BUNKER", "BUNKER_EXTRA", "KIT_ALTURA"];
+const CORES_A = ["KIT_CRISE", "KIT_START", "BOLSA_AZUL", "BOLSA_VERMELHA"];
+const SEM_FOTO = ["BUNKER_EXTRA"];
+const ehPasso = it => /^PASSO\b/i.test(String(it.nome || ""));
+const itemNA = (c, it) => c.na || /(^|;)\s*na\s*($|;)/i.test(String(it.opcoes || ""));
+const ROT_B = { C: "Sim", N: "Não", A: "Não se aplica" };
 const lacreNorm = x => String(x || "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^0+(?=.)/, "");   // 0002641 = 2641
 async function lacresGuardados() { return (await cfgLer("lacres")) || {}; }
 
@@ -391,7 +418,7 @@ async function telaEscolha() {
   const btFechar = () => el("button", { class: "btn btn-sec", type: "button", style: "margin-top:12px", onclick: fecharAviso }, "Fechar");
   function desenhar(sit) {
     if (aviso.parentNode === caixa) caixa.after(aviso); cartaoAberto = null; aviso.hidden = true;
-    caixa.replaceChildren(...lista.map(c => {
+    const cartaoDe = c => {
       const n = CFG.itens.filter(i => i.checklist === c.id).length;
       const chave = chavePlantao(c, S.matricula, S.turno);
       const doCk = sit.itens.filter(x => x.checklist_id === c.id);
@@ -422,7 +449,26 @@ async function telaEscolha() {
       return el("button", { class: "cartao-check feito " + cl, "aria-disabled": meu.alerta === "VERDE" ? "true" : null, onclick: abrir },
         el("div", {}, el("div", { class: "nome" }, c.nome), el("div", { class: "det" }, bola + " " + quem), pend ? el("div", { class: "det pend" }, pend) : null, dosOutros),
         el("span", { class: "seta", "aria-hidden": "true" }, meu.alerta === "VERDE" ? "✓" : "!"));
-    }));
+    };
+    const cartoesBunker = c => NUM_BUNKERS.map(num => {
+      const nomeB = c.nome + " " + num, reg = (sit.bunkers || []).filter(x => x.num === num).pop();
+      if (!reg) return el("button", { class: "cartao-check", onclick: async ev => {
+          if (navigator.onLine && !MODO_DEMO) { const s2 = await situacaoPlantao(prefixo, await buscarSituacao(prefixo));
+            if ((s2.bunkers || []).some(x => x.num === num)) { desenhar(s2); return mostrarAviso(null, el("strong", {}, nomeB + ": um colega acabou de pegar este número."), el("br"), "Veja a situação atualizada na lista.", el("br"), btFechar()); } }
+          abrirChecklist(c, null, { num }); } },
+        el("div", {}, el("div", { class: "nome" }, nomeB), el("div", { class: "det pend" }, "⏳ Livre – toque se este é o SEU bunker (número do capacete)"), el("div", { class: "det" }, CFG.itens.filter(i => i.checklist === c.id).length + " itens")),
+        el("span", { class: "seta", "aria-hidden": "true" }, "›"));
+      const [cl, bola] = COR[reg.alerta] || COR.VERDE, ate = reg.ate ? hm(reg.ate) : "";
+      const quem = primeiroNome(reg.nome) + " às " + hm(reg.fim) + (reg.local ? " (ainda no celular, esperando sinal)" : "");
+      const pend = reg.alerta === "VERMELHO" ? "Não operacional: " + (reg.motivo || "motivo não informado") : reg.alerta === "AMARELO" ? "Pendência: " + ((reg.ncs || []).slice(0, 3).join("; ") || "não conformidade") : "";
+      return el("button", { class: "cartao-check feito " + cl, "aria-disabled": reg.alerta === "VERDE" ? "true" : null, onclick: ev => { const cartao = ev.currentTarget;
+          if (reg.alerta === "VERDE") return mostrarAviso(cartao, el("strong", {}, "🟢 " + nomeB + ": já conferido"), el("br"), "Feito por " + quem + ". Este número fica travado" + (ate ? " até as " + ate : "") + ". Se este é o seu bunker, fale com o supervisor.", el("br"), btFechar());
+          mostrarAviso(cartao, el("strong", {}, bola + " " + nomeB + " – feito por " + quem), el("br"), pend, el("br"), el("br"), el("strong", {}, "Você vai corrigir a pendência?"), el("br"), "Se sim, você faz o checklist completo de novo, já com o problema resolvido.",
+            el("div", { class: "sit-botoes" }, el("button", { class: "btn btn-pri", type: "button", onclick: () => abrirChecklist(c, reg, { num }) }, "Sim, vou corrigir"), el("button", { class: "btn btn-sec", type: "button", onclick: fecharAviso }, "Não"))); } },
+        el("div", {}, el("div", { class: "nome" }, nomeB), el("div", { class: "det" }, bola + " " + quem + (ate ? " · travado até " + ate : "")), pend ? el("div", { class: "det pend" }, pend) : null),
+        el("span", { class: "seta", "aria-hidden": "true" }, reg.alerta === "VERDE" ? "✓" : "!"));
+    });
+    caixa.replaceChildren(...lista.flatMap(c => c.id === "BUNKER" ? cartoesBunker(c) : [cartaoDe(c)]));
   }
   async function perguntarModo(c, cartao) {
     const item = el("button", { class: "btn btn-sec", type: "button", onclick: () => abrirChecklist(c) }, "Item por item");
@@ -431,29 +477,37 @@ async function telaEscolha() {
       el("div", { class: "sit-botoes" }, lacre, item), btFechar());
   }
   async function pedirLacre(c, cartao) {
-    const L = (await lacresGuardados())[c.id];
-    const irItem = (txt) => mostrarAviso(cartao, el("strong", {}, c.nome), el("br"), txt,
-      el("div", { class: "sit-botoes" }, el("button", { class: "btn btn-pri", type: "button", onclick: () => abrirChecklist(c) }, "Fazer item por item"), btFechar()));
-    if (!L || !L.h) return irItem("Ainda não há lacre registrado para esta bolsa" + (navigator.onLine ? "" : " neste celular (sem internet)") + ". Faça o checklist item por item e, no final, informe o número do lacre novo.");
-    if (L.alerta === "VERMELHO") return irItem("🔴 A última inspeção desta bolsa ficou NÃO OPERACIONAL. Não dá para conferir por lacre: faça o checklist item por item.");
+    const L = (await lacresGuardados())[c.id], D = LACRES_DEF[c.id], varios = D.length > 1;
+    const irItem = (txt, op) => mostrarAviso(cartao, el("strong", {}, c.nome), el("br"), txt,
+      el("div", { class: "sit-botoes" }, el("button", { class: "btn btn-pri", type: "button", onclick: () => abrirChecklist(c, null, op) }, "Fazer item por item"), btFechar()));
+    if (!L || !L.h) return irItem("Ainda não há lacre registrado para " + (varios ? "este kit" : "esta bolsa") + (navigator.onLine ? "" : " neste celular (sem internet)") + ". Faça o checklist item por item e, no final, informe " + (varios ? "os números dos lacres novos." : "o número do lacre novo."));
+    if (L.alerta === "VERMELHO") return irItem("🔴 A última inspeção ficou NÃO OPERACIONAL. Não dá para conferir por lacre: faça o checklist item por item.");
     let tentativas = 0; const digitados = [];
-    const campo = el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: "Número do lacre" });
+    const campos = D.map(d => el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: varios ? d.r : "Número do lacre" }));
     const msg = el("p", { class: "info", style: "margin:8px 0 0", hidden: true });
     const conferir = el("button", { class: "btn btn-pri", type: "button", onclick: async () => {
-      const n = lacreNorm(campo.value); if (!n) { msg.textContent = "Digite o número do lacre."; msg.hidden = false; return; }
-      if (await sha256(n) === L.h) return abrirLacre(c, L, campo.value.trim());
-      tentativas++; digitados.push(n);
+      const vals = campos.map(f => f.value.trim());
+      if (vals.some(x => !lacreNorm(x))) { msg.textContent = varios ? "Digite o número de todos os lacres." : "Digite o número do lacre."; msg.hidden = false; return; }
+      let ruins = [];
+      if (Array.isArray(L.hs) && L.hs.length === D.length) { for (let i = 0; i < D.length; i++) if (await sha256(lacreNorm(vals[i])) !== L.hs[i]) ruins.push(i); }
+      else if (await sha256(lacreJunta(vals)) !== L.h) ruins = D.map((d, i) => i);
+      if (!ruins.length) return abrirLacre(c, L, vals);
+      tentativas++; digitados.push(vals.map(lacreNorm).join(" / "));
       if (tentativas >= 3) {
         try { if (navigator.onLine && !MODO_DEMO) fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({ acao: "lacre_divergente", chave: CHAVE, checklist_id: c.id, checklist: c.nome, digitados, nome: S.nome, matricula: S.matricula }) }).catch(() => {}); } catch (e) {}
-        return irItem("❌ O número do lacre não confere com o da última inspeção (3 tentativas). Faça o checklist item por item e, no final, coloque um lacre novo e informe o número.");
+        const chaveDe = d => d.b || d.i || "", todos = D.some(d => !chaveDe(d)) || ruins.length === D.length || !Array.isArray(L.hs);
+        const ks = new Set(ruins.map(i => chaveDe(D[i]))), pend = todos ? null : D.map((d, i) => i).filter(i => ks.has(chaveDe(D[i])));
+        const op = todos ? {} : { pend, keep: vals, parcial: it => ks.has(it.bloco) || ks.has(it.id) };
+        return irItem("❌ " + (varios ? "Lacre que não confere: " + ruins.map(i => D[i].r).join(", ") + "." : "O número do lacre não confere com o da última inspeção.") + " (3 tentativas.) Faça item por item " +
+          (todos ? "o kit inteiro" : "só de: " + [...new Set(pend.map(i => D[i].b || D[i].r))].join(", ")) + " e, no final, coloque lacre novo e informe o número.", op);
       }
-      msg.textContent = "O número não confere com o lacre anterior. Pode ser erro de digitação" + (navigator.onLine ? "" : " ou, como está sem internet, o celular pode estar com o lacre desatualizado") +
-        ". Confira o número e digite de novo (tentativa " + tentativas + " de 3)."; msg.hidden = false; campo.value = ""; campo.focus(); } }, "Conferir lacre");
-    mostrarAviso(cartao, el("strong", {}, c.nome + " – por lacre"), el("br"), "Digite o número do lacre que está na bolsa.",
+      msg.textContent = (varios ? "Não confere: " + ruins.map(i => D[i].r).join(", ") + ". " : "O número não confere com o lacre anterior. ") + "Pode ser erro de digitação" + (navigator.onLine ? "" : " ou, como está sem internet, o celular pode estar com o lacre desatualizado") +
+        ". Confira e digite de novo (tentativa " + tentativas + " de 3)."; msg.hidden = false; ruins.forEach(i => { campos[i].value = ""; }); campos[ruins[0]].focus(); } }, "Conferir lacre" + (varios ? "s" : ""));
+    mostrarAviso(cartao, el("strong", {}, c.nome + " – por lacre"), el("br"), varios ? "Digite o número de cada lacre." : "Digite o número do lacre que está na bolsa.",
       (L.alerta === "AMARELO" ? el("p", { class: "info", style: "margin:8px 0 0" }, "🟡 A última inspeção teve pendência: " + ((L.ncs || []).join("; ") || "não conformidade") + ". O checklist por lacre continua com essa pendência.") : null),
-      el("div", { style: "margin-top:10px" }, campo), msg, el("div", { class: "sit-botoes" }, conferir, btFechar()));
-    campo.focus();
+      el("div", { style: "margin-top:10px;display:grid;gap:8px" }, campos.map((f, i) => varios ? el("label", { class: "rot" }, D[i].r, f) : f)), msg, el("div", { class: "sit-botoes" }, conferir, btFechar()));
+    campos[0].focus();
   }
   tela(el("button", { class: "voltar", onclick: telaInicio }, "‹ Voltar"),
     el("div", {}, el("h1", {}, "Qual checklist?"), el("p", { class: "sub" }, S.nome + " · " + t.nome + " · prazo até " + t.prazo.replace(":00", "h"))),
@@ -474,9 +528,11 @@ async function telaEscolha() {
   const relogio = setInterval(() => { if (!caixa.isConnected) return clearInterval(relogio); if (document.visibilityState === "visible") atualizar(); }, 60000);
 }
 
-function abrirLacre(c, L, numero) { S.corrige = null; S.ck = c; S.modo = "lacre"; S.lacre = numero; S.lacreInfo = L; S.lacreNovo = "";
+function abrirLacre(c, L, lista) { S.corrige = null; S.ck = c; S.modo = "lacre"; S.lacreLista = lista; S.lacre = lista.join(", "); S.lacreInfo = L; S.lacreNovo = ""; S.parcial = null; S.lacrePend = null; S.lacreKeep = null; S.lacresNovos = []; S.numFixo = "";
   S.inicio = agoraISO(); S.cab = {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaFinal(); }
-function abrirChecklist(c, corrige) { S.corrige = corrige || null; S.modo = "item"; S.lacre = ""; S.lacreInfo = null; S.lacreNovo = ""; S.ck = c; S.inicio = agoraISO(); S.cab = {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
+function abrirChecklist(c, corrige, op) { op = op || {}; S.corrige = corrige || null; S.modo = "item"; S.lacre = ""; S.lacreLista = null; S.lacreInfo = null; S.lacreNovo = "";
+  S.parcial = op.parcial || null; S.lacrePend = op.pend || null; S.lacreKeep = op.keep || null; S.lacresNovos = []; S.numFixo = op.num || (corrige && corrige.num) || "";
+  S.ck = c; S.inicio = agoraISO(); S.cab = S.numFixo ? { num_bunker: S.numFixo } : {}; S.resp = {}; S.foto = null; S.fotoEm = null; S.status = ""; S.statusMotivo = ""; telaItens(); }
 
 function campoEntrada(id, tipo, ops, valor, aoMudar, rotulo) {
   if (tipo === "lista") return el("select", { id, onchange: e => aoMudar(e.target.value) }, el("option", { value: "" }, "Escolha"), opcoes(ops).map(o => el("option", { value: o, selected: o === valor }, o)));
@@ -485,8 +541,9 @@ function campoEntrada(id, tipo, ops, valor, aoMudar, rotulo) {
   return el("textarea", { id, oninput: e => aoMudar(e.target.value), "aria-label": rotulo }, valor || "");
 }
 
+const itensDoCk = c => CFG.itens.filter(i => i.checklist === c.id && (!S.parcial || S.parcial(i)));
 function telaItens() {
-  const c = S.ck, itens = CFG.itens.filter(i => i.checklist === c.id), campos = (CFG.campos || []).filter(f => f.checklist === c.id);
+  const c = S.ck, itens = itensDoCk(c), campos = (CFG.campos || []).filter(f => f.checklist === c.id && !(S.numFixo && f.id === "num_bunker"));
   const prog = el("span", { class: "progresso" });
   const resumo = el("div", { class: "erro", hidden: true });
   const caixas = {};
@@ -494,7 +551,7 @@ function telaItens() {
     const r = S.resp[it.id] || {}, f = [];
     if (it.tipo === "quantidade_status") { if (r.qtd === undefined || r.qtd === "") f.push("Falta a quantidade."); }
     if (it.tipo === "quantidade_status" || it.tipo === "status") {
-      if (!r.sit) f.push(c.na ? "Escolha Conforme, Não conforme ou Não se aplica." : "Escolha Conforme ou Não conforme.");
+      if (!r.sit) f.push(ehPasso(it) ? "Faça o passo e toque em Feito." : CORES_B.includes(c.id) ? "Responda Sim ou Não." : itemNA(c, it) ? "Escolha Conforme, Não conforme ou Não se aplica." : "Escolha Conforme ou Não conforme.");
       if (it.tipo === "quantidade_status" && r.sit === "C" && r.qtd === "0") f.push("Quantidade zero não pode ser Conforme. Se está faltando, marque Não conforme e descreva.");
       if (r.sit === "N" && (r.desc || "").trim().length < 3) f.push("Descreva a não conformidade.");
       if (r.sit === "N" && c.foto_nc && !r.foto) f.push("Bata a foto da não conformidade.");
@@ -534,12 +591,13 @@ function telaItens() {
       const desc = el("div", { class: "desc", hidden: r.sit !== "N" },
         el("label", { for: "d_" + it.id }, "Descreva a não conformidade"),
         el("textarea", { id: "d_" + it.id, placeholder: "Ex.: falta 1 unidade; peça rasgada; cilindro vazio", oninput: e => { r.desc = e.target.value; atualizar(); } }, r.desc || ""), fotoNc);
-      const botoes = [["C", "ok"], ["N", "nc"]].concat(c.na ? [["A", "na"]] : []).map(([v, cl]) =>
-        el("button", { class: cl, type: "button", "aria-pressed": String(r.sit === v), onclick: () => escolher(v) }, SIT[v]));
-      function escolher(v) { r.sit = v; botoes.forEach(b => b.setAttribute("aria-pressed", String(b.textContent === SIT[v])));
+      const rot = CORES_B.includes(c.id) ? ROT_B : SIT, passo = ehPasso(it), na3 = !passo && itemNA(c, it);
+      const botoes = (passo ? [["C", "ok"]] : [["C", "ok"], ["N", "nc"]].concat(na3 ? [["A", "na"]] : [])).map(([v, cl]) =>
+        el("button", { class: cl, type: "button", "data-v": v, "aria-pressed": String(r.sit === v), onclick: () => escolher(v) }, passo ? "Feito ✔" : rot[v]));
+      function escolher(v) { r.sit = v; botoes.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
         card.classList.toggle("ok", v === "C"); card.classList.toggle("nc", v === "N"); card.classList.toggle("na", v === "A");
         desc.hidden = v !== "N"; if (v === "N") desc.querySelector("textarea").focus(); atualizar(); }
-      const sit = el("div", { class: "sit" + (c.na ? " tres" : "") }, botoes);
+      const sit = el("div", { class: "sit" + (na3 ? " tres" : "") }, botoes);
       const linha = it.tipo === "quantidade_status"
         ? el("div", { class: "linha-resp" }, el("div", { class: "qtd" }, el("input", { id: "q_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", "aria-label": "Quantidade de " + it.nome, value: r.qtd ?? "", placeholder: "Qtd",
             oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); r.qtd = e.target.value; atualizar(); } })), sit)
@@ -569,20 +627,28 @@ function telaFinal() {
   const pin = el("input", { type: "password", id: "pin", inputmode: "numeric", autocomplete: "off", maxlength: "6", placeholder: "Sua senha de 6 números", oninput: e => { e.target.value = e.target.value.replace(/\D/g, ""); revalidar(); } });
   const decl = el("input", { type: "checkbox", id: "decl", onchange: () => revalidar() });
   const porLacre = S.modo === "lacre", pedeLacreNovo = LACRE_CKS.includes(c.id) && !porLacre;
-  const lacreNovo = el("input", { type: "text", id: "lacre_novo", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: "Número do lacre novo", value: S.lacreNovo || "",
-    oninput: e => { S.lacreNovo = e.target.value; revalidar(); } });
+  const DL = LACRES_DEF[c.id] || [], pendL = S.lacrePend || DL.map((d, i) => i);
+  const camposNovo = pendL.map(i => el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "20", placeholder: DL.length > 1 ? DL[i].r + " – lacre novo" : "Número do lacre novo", value: S.lacresNovos[i] || "",
+    oninput: e => { S.lacresNovos[i] = e.target.value; revalidar(); } }));
+  const listaLacres = () => DL.map((d, i) => pendL.includes(i) ? (S.lacresNovos[i] || "").trim() : ((S.lacreKeep || [])[i] || "").trim());
   const erro = el("div", { class: "erro", hidden: true });
   /* Status final do equipamento: Operacional / Não operacional (Não operacional exige o motivo) */
   const motivo = el("div", { class: "desc", hidden: S.status !== "NOP" }, el("label", { for: "stm" }, "Por que não está operacional?"),
     el("textarea", { id: "stm", placeholder: "Ex.: ambulância sem combustível; cilindro de O2 vazio", oninput: e => { S.statusMotivo = e.target.value; revalidar(); } }, S.statusMotivo || ""));
-  const bts = [["OP", "ok", "Operacional"], ["NOP", "nc", "Não operacional"]].map(([v, cl, t]) => el("button", { class: cl, type: "button", "data-v": v, "aria-pressed": String(S.status === v),
+  const itensF = itensDoCk(c), temNC = !porLacre && itensF.some(i => (S.resp[i.id] || {}).sit === "N");
+  const listaNC = itensF.filter(i => (S.resp[i.id] || {}).sit === "N").map(i => i.nome + ((S.resp[i.id].desc || "").trim() ? " (" + S.resp[i.id].desc.trim() + ")" : ""));
+  const corB = !porLacre && CORES_B.includes(c.id), corA = !porLacre && CORES_A.includes(c.id), semFoto = SEM_FOTO.includes(c.id);
+  if (corB || (corA && !temNC)) { S.status = temNC ? "NOP" : "OP"; S.statusMotivo = temNC ? "Itens com NÃO: " + listaNC.join("; ") : ""; }
+  const autoStatus = corB || (corA && !temNC);
+  if (autoStatus) S.statusAuto = true; else if (S.statusAuto) { S.status = ""; S.statusMotivo = ""; S.statusAuto = false; }
+  const bts = [["OP", "ok", corA && temNC ? "Operacional com alterações" : "Operacional"], ["NOP", "nc", "Não operacional"]].map(([v, cl, t]) => el("button", { class: cl, type: "button", "data-v": v, "aria-pressed": String(S.status === v),
     onclick: () => { S.status = v; bts.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v))); motivo.hidden = v !== "NOP"; if (v === "NOP") motivo.querySelector("textarea").focus(); revalidar(); } }, t));
   function faltas() { const f = [];
-    if (!S.foto) f.push("Falta a foto do equipamento.");
+    if (!S.foto && !semFoto) f.push("Falta a foto do equipamento.");
     if (!S.status) f.push("Marque o status do equipamento: Operacional ou Não operacional.");
     else if (S.status === "NOP" && (S.statusMotivo || "").trim().length < 3) f.push("Escreva por que o equipamento não está operacional.");
     if (pin.value.length !== 6) f.push("Digite a sua senha de 6 números.");
-    if (pedeLacreNovo && !lacreNorm(lacreNovo.value)) f.push("Lacre a bolsa e informe o número do lacre novo.");
+    if (pedeLacreNovo && pendL.some(i => !lacreNorm(S.lacresNovos[i]))) f.push(DL.length > 1 ? "Lacre de novo e informe o número de cada lacre novo." : "Lacre a bolsa e informe o número do lacre novo.");
     if (!decl.checked) f.push("Marque a declaração de que você inspecionou pessoalmente.");
     return f; }
   function mostrar(f) { if (!f.length) { erro.hidden = true; return; } erro.replaceChildren("Antes de enviar:", el("ul", {}, f.map(t => el("li", {}, t)))); erro.hidden = false; }
@@ -596,7 +662,7 @@ function telaFinal() {
       if (!fx.h) { mostrar(["Você ainda não criou o seu acesso. Volte ao início e toque em \"Criar meu acesso\"."]); return; }
       if (hPin !== fx.h) { mostrar(["Senha não confere. Digite de novo. Se esqueceu a senha, peça um código novo por e-mail e toque em \"Criar meu acesso\"."]); pin.value = ""; return; }
     }
-    const fim = agoraISO(), itens = CFG.itens.filter(i => i.checklist === c.id), campos = (CFG.campos || []).filter(x => x.checklist === c.id);
+    const fim = agoraISO(), itens = itensDoCk(c), campos = (CFG.campos || []).filter(x => x.checklist === c.id);
     const payload = { id: uid(), versao_app: VERSAO_APP, versao_lista: CFG.versao_lista, contrato: S.contrato, checklist_id: c.id, checklist: c.nome,
       matricula: S.matricula, nome: S.nome, turno: S.turno, inicio_sessao: S.inicioSessao, inicio_checklist: S.inicio, fim,
       plantao: chavePlantao(c, S.matricula, S.turno, S.inicio),
@@ -605,32 +671,35 @@ function telaFinal() {
       cabecalho: campos.map(cp => ({ campo_id: cp.id, rotulo: cp.rotulo, valor: S.cab[cp.id] || "" })).concat(
         porLacre ? [{ campo_id: "modo", rotulo: "Modo", valor: "POR LACRE" }, { campo_id: "lacre", rotulo: "Lacre conferido", valor: S.lacre }].concat(
           (S.lacreInfo || {}).alerta === "AMARELO" ? [{ campo_id: "pend", rotulo: "Pendências herdadas", valor: (S.lacreInfo.ncs || []).join("; ") }] : [])
-        : pedeLacreNovo ? [{ campo_id: "modo", rotulo: "Modo", valor: "ITEM POR ITEM" }, { campo_id: "lacre_novo", rotulo: "Lacre novo", valor: lacreNovo.value.trim() }] : []),
+        : pedeLacreNovo ? [{ campo_id: "modo", rotulo: "Modo", valor: "ITEM POR ITEM" }, { campo_id: "lacre_novo", rotulo: DL.length > 1 ? "Lacres (novos e conferidos)" : "Lacre novo", valor: listaLacres().join(", ") }] : []),
       tem_nao_conforme: porLacre ? (S.lacreInfo || {}).alerta === "AMARELO" : itens.some(i => S.resp[i.id].sit === "N") || itens.some(i => i.tipo === "lista" && opcoes(i.texto_se).includes(S.resp[i.id].valor)),
       respostas: porLacre ? [] : itens.map(i => { const r = S.resp[i.id];
         return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: r.qtd ?? "", situacao: r.sit ? SIT[r.sit] : (r.valor || ""), descricao: (r.desc || "").trim(), foto: r.foto || "", foto_em: r.fotoEm || "" }; }),
       modo: porLacre ? "lacre" : "item", lacre: porLacre ? S.lacre : "", lacre_ncs: porLacre && (S.lacreInfo || {}).alerta === "AMARELO" ? (S.lacreInfo.ncs || []) : [],
-      lacre_novo: pedeLacreNovo ? lacreNovo.value.trim() : "",
+      lacre_novo: pedeLacreNovo ? listaLacres().join(", ") : "", lacres_lista: porLacre ? (S.lacreLista || []) : pedeLacreNovo ? listaLacres() : [], num_bunker: S.numFixo || "",
       status_final: S.status === "NOP" ? "NÃO OPERACIONAL" : "OPERACIONAL", status_motivo: S.status === "NOP" ? (S.statusMotivo || "").trim() : "",
       foto_final: { tirada_em: S.fotoEm, origem: "camera_do_app", imagem: S.foto } };
     await filaSalvar({ id: payload.id, criado_em: fim, situacao: "aguardando", checklist_id: c.id, matricula: S.matricula, nome: S.nome, turno: S.turno, plantao: payload.plantao, resumo: c.nome + " · " + S.nome,
       sit: { alerta: alertaDe(payload), motivo: payload.status_motivo, ncs: porLacre ? payload.lacre_ncs : ncsDe(payload), correcao_de: payload.correcao_de }, payload });
-    if (LACRE_CKS.includes(c.id)) { const n = lacreNorm(porLacre ? payload.lacre : payload.lacre_novo), al = alertaDe(payload);   // o próximo do plantão já confere com este lacre
-      const novoL = { h: await sha256(n), alerta: al, ncs: al === "AMARELO" ? (porLacre ? payload.lacre_ncs : ncsDe(payload)) : [], nome: S.nome, em: fim };
+    if (LACRE_CKS.includes(c.id)) { const ll = payload.lacres_lista, al = alertaDe(payload);   // o próximo do plantão já confere com este lacre
+      const hs = []; for (const x of ll) hs.push(await sha256(lacreNorm(x)));
+      const novoL = { h: await sha256(lacreJunta(ll)), hs, alerta: al, ncs: al === "AMARELO" ? (porLacre ? payload.lacre_ncs : ncsDe(payload)) : [], nome: S.nome, em: fim };
       await cfgSalvar("lacres", Object.assign({}, await lacresGuardados(), { [c.id]: novoL }));
       await cfgSalvar("lacres_local_pend", Object.assign({}, (await cfgLer("lacres_local_pend")) || {}, { [c.id]: novoL })); }
     await atualizarChip(); enviarFila();
     if (!MODO_DEMO && fx.prov) telaCriarSenha(payload, hPin); else telaEnviado(payload);
   }
   tela(el("button", { class: "voltar", onclick: porLacre ? telaEscolha : telaItens }, porLacre ? "‹ Voltar" : "‹ Voltar aos itens"),
-    el("div", {}, el("h1", {}, "Foto e envio"), el("p", { class: "sub" }, c.nome + " · " + S.nome + (porLacre ? " · por lacre nº " + S.lacre : ""))),
-    porLacre ? el("div", { class: "sucesso" }, "✅ Lacre conferido: igual ao da última inspeção.") : null,
-    pedeLacreNovo ? el("div", { class: "bloco" }, el("h2", {}, "Lacre novo"), el("p", { class: "info", style: "margin:0" }, "Feche a bolsa com um lacre novo e digite o número dele. Sem o lacre novo, o checklist não é enviado."), lacreNovo) : null,
-    el("div", { class: "bloco" }, el("h2", {}, "Foto do equipamento completo"),
+    el("div", {}, el("h1", {}, "Foto e envio"), el("p", { class: "sub" }, c.nome + " · " + S.nome + (porLacre ? " · por lacre: " + S.lacre : ""))),
+    porLacre ? el("div", { class: "sucesso" }, (DL.length > 1 ? "✅ Lacres conferidos: iguais aos" : "✅ Lacre conferido: igual ao") + " da última inspeção.") : null,
+    pedeLacreNovo ? el("div", { class: "bloco" }, el("h2", {}, DL.length > 1 ? "Lacres novos" : "Lacre novo"), el("p", { class: "info", style: "margin:0" }, (DL.length > 1 ? "Feche com lacre novo e digite o número de cada um." : "Feche a bolsa com um lacre novo e digite o número dele.") + " Sem o lacre novo, o checklist não é enviado."), ...camposNovo.map((f, k) => DL.length > 1 ? el("label", { class: "rot" }, DL[pendL[k]].r, f) : f)) : null,
+    semFoto ? null : el("div", { class: "bloco" }, el("h2", {}, "Foto do equipamento completo"),
       el("p", { class: "info", style: "margin:0" }, "Bata a foto agora, aqui no app. Não dá para usar foto da galeria."),
       el("div", { class: "foto-caixa" }, camera(S.foto, (d, em) => { S.foto = d; S.fotoEm = em; revalidar(); }))),
-    el("div", { class: "bloco" }, el("h2", {}, "Status do equipamento"),
-      el("p", { class: "info", style: "margin:0" }, "Depois de conferir tudo: o equipamento está pronto para uso?"),
+    autoStatus ? el("div", { class: "bloco" }, el("h2", {}, "Status do equipamento"),
+      el("div", { class: temNC ? "erro" : "sucesso" }, temNC ? "🔴 NÃO OPERACIONAL – algum item teve resposta Não: " + listaNC.join("; ") : "🟢 OPERACIONAL – todos os itens estão certos."))
+    : el("div", { class: "bloco" }, el("h2", {}, "Status do equipamento"),
+      el("p", { class: "info", style: "margin:0" }, corA && temNC ? "Há item faltando ou com problema, por isso não pode ser Operacional. O kit pode ser usado assim?" : "Depois de conferir tudo: o equipamento está pronto para uso?"),
       el("div", { class: "sit" }, bts), motivo),
     el("div", { class: "bloco" }, el("label", { class: "rot", for: "pin" }, "Senha pessoal"), pin,
       el("label", { class: "decl", for: "decl" }, decl, el("span", {}, "Declaro que inspecionei pessoalmente estes equipamentos."))),
