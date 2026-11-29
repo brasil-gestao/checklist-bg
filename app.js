@@ -1,7 +1,8 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.18";
+const VERSAO_APP = "0.9.19";
+const FOTO_NC = true;   // 0.9.19 (Magno 29/11 11:40): todo NÃO / Não conforme exige foto da pendência, em TODOS os checklists (inclusive os que forem criados depois)
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -617,7 +618,7 @@ function telaItens() {
       if (r.sit === "N" && ehFora(it) && (r.qtdOk === undefined || r.qtdOk === "")) f.push("Diga quantas estão funcionando.");
       if (r.sit === "N" && pedeQtdProb(it) && !(Number(r.qtdProb) >= 1)) f.push("Diga quantos estão com problema.");
       if (r.sit === "N" && pedeQtdProb(it) && Number(r.qtdProb) > qtdTotal(it)) f.push("São " + qtdTotal(it) + " no total: o número com problema não pode ser maior.");
-      if (r.sit === "N" && c.foto_nc && !r.foto) f.push("Bata a foto da não conformidade.");
+      if (r.sit === "N" && FOTO_NC && !r.foto) f.push("Bata a foto da não conformidade.");
     } else if (it.tipo === "lista") {
       if (!r.valor) f.push("Escolha uma opção.");
       if (r.valor && opcoes(it.texto_se).includes(r.valor) && (r.desc || "").trim().length < 5) f.push("Explique o motivo (pelo menos 5 letras).");
@@ -649,7 +650,7 @@ function telaItens() {
     const msg = el("p", { class: "falta", hidden: true }); caixas[it.id] = { card, msg };
     const topo = el("div", { class: "item-topo" }, el("span", { class: "item-num" }, String(idx + 1).padStart(2, "0")), el("span", { class: "item-nome" }, it.nome));
     if (it.tipo === "quantidade_status" || it.tipo === "status") {
-      const fotoNc = c.foto_nc ? el("div", { class: "foto-nc" }, el("p", { class: "info", style: "margin:0" }, "Foto da não conformidade"),
+      const fotoNc = FOTO_NC ? el("div", { class: "foto-nc" }, el("p", { class: "info", style: "margin:0" }, "Foto da não conformidade"),
         camera(r.foto, (d, em) => { r.foto = d; r.fotoEm = em; atualizar(); })) : null;
       const desc = el("div", { class: "desc", hidden: r.sit !== "N" },
         el("label", { for: "d_" + it.id }, "Descreva a não conformidade"),
