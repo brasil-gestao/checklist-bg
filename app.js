@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.17";
+const VERSAO_APP = "0.9.18";
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
 
@@ -37,6 +37,13 @@ const SIT = { C: "Conforme", N: "Não conforme", A: "Não se aplica" };
 
 /* ===== Estado ===== */
 let CFG = null, cfgEm = null, CHAVE = "";
+/* 0.9.18 (Magno 29/11 11:16): pendências dinâmicas – o problema do checklist anterior do MESMO equipamento passa para o próximo */
+let PEND = null;
+const RES_OP = [["voltou", "✅ Voltou a funcionar"], ["consertado", "🔧 Foi consertado"], ["encontrado", "🔍 Foi encontrado / apareceu"]];
+const RES_TXT = { voltou: "Voltou a funcionar", consertado: "Foi consertado", encontrado: "Foi encontrado / apareceu" };
+const COMB_BAIXO = v => /^(1\/4|reserva)$/i.test(String(v || "").trim());   // abaixo de meio tanque = pendência (Magno 29/11)
+function chavePend(c) { return c.id + (NUMERADOS[c.id] && S.numFixo ? "|" + String(S.numFixo).padStart(2, "0") : "") + (c.id === "AMB_VEICULO" && S.cab.viatura ? "|" + S.cab.viatura : ""); }
+function pendAnt(c, it) { const p = PEND && PEND[chavePend(c)]; if (!p) return null; const x = (p.itens || []).find(i => i.item_id === it.id); return x ? Object.assign({ em: p.em, nome: p.nome }, x) : null; }
 const S = { contrato: "", matricula: "", nome: "", turno: "", inicioSessao: null, ck: null, inicio: null, cab: {}, resp: {}, foto: null, fotoEm: null };
 
 /* ===== Lista (planilha-mestre) ===== */
@@ -360,6 +367,7 @@ async function buscarSituacao(prefixo) {
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
     const r = await fetch(ENDPOINT + "?acao=status&chave=" + encodeURIComponent(CHAVE) + "&prefixo=" + encodeURIComponent(prefixo), { cache: "no-store", signal: ctl.signal });
     clearTimeout(tm); const j = await r.json();
+    if (j && j.ok && j.pend) { PEND = j.pend; await cfgSalvar("pend", j.pend); }   // 0.9.18
     if (j && j.ok && Array.isArray(j.itens)) { await cfgSalvar("sit_" + prefixo, { em: agoraISO(), itens: j.itens, bunkers: j.bunkers || [], radios: j.radios || [] });
       if (j.lacres) { // o lacre de um checklist deste celular que ainda não saiu vale mais que o do sistema
         const fila = await filaListar(), pend = (await cfgLer("lacres_local_pend")) || {};
@@ -603,6 +611,7 @@ function telaItens() {
     if (it.tipo === "quantidade_status") { if (r.qtd === undefined || r.qtd === "") f.push("Falta a quantidade."); }
     if (it.tipo === "quantidade_status" || it.tipo === "status") {
       if (!r.sit) f.push(ehPasso(it) ? "Faça o passo e toque em Feito." : CORES_B.includes(c.id) ? "Responda Sim ou Não." : itemNA(c, it) ? "Escolha Conforme, Não conforme ou Não se aplica." : "Escolha Conforme ou Não conforme.");
+      if (r.sit === "C" && pendAnt(c, it)) { if (!r.res) f.push("Responda o que aconteceu com a pendência do checklist anterior."); else if (!r.fotoRes) f.push("Bata a foto do item resolvido."); }   // 0.9.18
       if (it.tipo === "quantidade_status" && r.sit === "C" && r.qtd === "0") f.push("Quantidade zero não pode ser Conforme. Se está faltando, marque Não conforme e descreva.");
       if (r.sit === "N" && (r.desc || "").trim().length < 3) f.push(CORES_B.includes(c.id) ? "Descreva o que está acontecendo." : "Descreva a não conformidade.");
       if (r.sit === "N" && ehFora(it) && (r.qtdOk === undefined || r.qtdOk === "")) f.push("Diga quantas estão funcionando.");
@@ -651,6 +660,18 @@ function telaItens() {
         ehFora(it) ? el("label", { for: "f_" + it.id }, "Quantas estão funcionando?") : null,
         ehFora(it) ? el("input", { id: "f_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", placeholder: "Só números (0 se nenhuma)", value: r.qtdOk ?? "",
           oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 3); r.qtdOk = e.target.value; atualizar(); } }) : null);
+      /* 0.9.18: marcou OK num item que estava com problema no checklist anterior → pergunta na hora */
+      const pqTxt = el("p", { class: "info", style: "margin:0 0 8px" }), pqFoto = el("div", { class: "foto-nc", hidden: !r.res });
+      const pqBts = RES_OP.concat([["continua", "❌ Continua com problema"]]).map(([v, t]) => el("button", { class: v === "continua" ? "nc" : "ok", type: "button", "data-v": v, "aria-pressed": String(r.res === v), onclick: () => resolver(v) }, t));
+      const pq = el("div", { class: "desc pend-ant", hidden: true }, el("strong", {}, "⚠️ Pendência do checklist anterior"), pqTxt, el("div", { class: "sit pend-bts", style: "flex-wrap:wrap" }, pqBts), pqFoto);
+      const nota = el("p", { class: "info", hidden: true }, "Então este item continua pendente. Já marquei para você.");
+      function mostrarPend() { const pa = r.sit === "C" ? pendAnt(c, it) : null; pq.hidden = !pa; if (!pa) { r.res = ""; r.fotoRes = null; return; }
+        pqTxt.textContent = "No checklist anterior (" + horaLocal(pa.em) + (pa.nome ? ", " + primeiroNome(pa.nome) : "") + ") estava: " + it.nome + (pa.desc ? " – " + pa.desc : "") + ". O que aconteceu?";
+        if (!pqFoto.childNodes.length) pqFoto.append(el("p", { class: "info", style: "margin:0" }, "Bata a foto do item resolvido"), camera(r.fotoRes, (d, em) => { r.fotoRes = d; r.fotoResEm = em; atualizar(); })); }
+      function resolver(v) {
+        if (v === "continua") { const pa = pendAnt(c, it); r.res = ""; r.fotoRes = null; pq.hidden = true; if (pa && !(r.desc || "").trim()) { r.desc = pa.desc || "continua com problema"; desc.querySelector("textarea").value = r.desc; }
+          escolher("N"); nota.hidden = false; return; }
+        r.res = v; pqBts.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v))); pqFoto.hidden = false; atualizar(); }
       const rot = CORES_B.includes(c.id) ? ROT_B : SIT, passo = ehPasso(it), na3 = !passo && itemNA(c, it);
       const botoes = (passo ? [["C", "ok"]] : [["C", "ok"], ["N", "nc"]].concat(na3 ? [["A", "na"]] : [])).map(([v, cl]) =>
         el("button", { class: cl, type: "button", "data-v": v, "aria-pressed": String(r.sit === v), onclick: () => escolher(v) }, passo ? "Feito ✔" : rot[v]));
@@ -659,13 +680,13 @@ function telaItens() {
           msg.textContent = "Este não é o Rádio " + S.numFixo + ". Toque em ‹ Trocar de checklist e escolha o cartão do rádio que está com você (confira o final do SN embaixo da bateria)."; msg.hidden = false; return; }
         r.sit = v; botoes.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
         card.classList.toggle("ok", v === "C"); card.classList.toggle("nc", v === "N"); card.classList.toggle("na", v === "A");
-        desc.hidden = v !== "N"; if (v === "N") desc.querySelector("textarea").focus(); if (ehCorta(it)) aplicarCorte(); atualizar(); }
+        desc.hidden = v !== "N"; nota.hidden = true; mostrarPend(); if (v === "N") desc.querySelector("textarea").focus(); if (ehCorta(it)) aplicarCorte(); atualizar(); }
       const sit = el("div", { class: "sit" + (na3 ? " tres" : "") }, botoes);
       const linha = it.tipo === "quantidade_status"
         ? el("div", { class: "linha-resp" }, el("div", { class: "qtd" }, el("input", { id: "q_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", "aria-label": "Quantidade de " + it.nome, value: r.qtd ?? "", placeholder: "Qtd",
             oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); r.qtd = e.target.value; atualizar(); } })), sit)
         : sit;
-      card.append(topo, linha, desc, msg);
+      card.append(topo, linha, pq, nota, desc, msg); if (r.sit === "C") mostrarPend();
     } else {
       const extra = el("div", { class: "desc", hidden: !opcoes(it.texto_se).includes(r.valor) },
         el("label", { for: "x_" + it.id }, "Explique o motivo"), el("textarea", { id: "x_" + it.id, oninput: e => { r.desc = e.target.value; atualizar(); } }, r.desc || ""));
@@ -711,7 +732,9 @@ function telaFinal() {
   const ncDentro = porLacre ? [] : itensF.filter(i => ehNC(i) && !ehFora(i)), ncFora = itensF.filter(i => ehNC(i) && ehFora(i));
   const foraZero = ncFora.filter(i => !Number(S.resp[i.id].qtdOk || 0));
   const temNC = ncDentro.length + ncFora.length > 0;
-  const listaNC = ncDentro.concat(ncFora).map(textoNC);
+  const combBaixo = !porLacre && c.id === "AMB_VEICULO" && COMB_BAIXO(S.cab.combustivel);   // 0.9.18
+  const resDesc = (i, r) => { if (r.sit !== "C" || !r.res) return ""; const pa = pendAnt(c, i); return "RESOLVIDO – " + RES_TXT[r.res] + (pa ? " (pendência de " + horaLocal(pa.em) + (pa.nome ? ", " + primeiroNome(pa.nome) : "") + ": " + (pa.desc || "sem descrição") + ")" : ""); };
+  const listaNC = ncDentro.concat(ncFora).map(textoNC).concat(combBaixo ? ["Combustível abaixo de 1/2 (" + S.cab.combustivel + ")"] : []);
   const corB0 = CORES_B.includes(c.id), corA = !porLacre && CORES_A.includes(c.id), semFoto = SEM_FOTO.includes(c.id);
   /* 0.9.10: no padrão B, problema dentro da bolsa ou item de fora com 0 funcionando = vermelho automático;
      só item de fora com problema (1 ou mais funcionando) = o bombeiro escolhe amarelo ou vermelho. */
@@ -719,7 +742,7 @@ function telaFinal() {
   const foraEscolhe = corB0 && (escolheB ? temNC : ncFora.length > 0 && !ncDentro.length && !foraZero.length);
   const vermB = corB0 && !escolheB && (ncDentro.length > 0 || foraZero.length > 0);
   const corB = corB0 && !foraEscolhe && (!porLacre || vermB);
-  const corAmarela = (corA && temNC) || foraEscolhe;
+  const corAmarela = (corA && temNC) || foraEscolhe || combBaixo;
   if (corB || (corA && !temNC)) { S.status = vermB ? "NOP" : "OP"; S.statusMotivo = vermB ? "Itens com NÃO: " + listaNC.join("; ") : ""; }
   const autoStatus = corB || (corA && !temNC);
   if (autoStatus) S.statusAuto = true; else if (S.statusAuto) { S.status = ""; S.statusMotivo = ""; S.statusAuto = false; }
@@ -754,9 +777,9 @@ function telaFinal() {
         porLacre ? [{ campo_id: "modo", rotulo: "Modo", valor: "POR LACRE" }, { campo_id: "lacre", rotulo: "Lacre conferido", valor: S.lacre }].concat(
           (S.lacreInfo || {}).alerta === "AMARELO" ? [{ campo_id: "pend", rotulo: "Pendências herdadas", valor: (S.lacreInfo.ncs || []).join("; ") }] : [])
         : pedeLacreNovo ? [{ campo_id: "modo", rotulo: "Modo", valor: "ITEM POR ITEM" }, { campo_id: "lacre_novo", rotulo: DL.length > 1 ? "Lacres (novos e conferidos)" : "Lacre novo", valor: listaLacres().join(", ") }] : []),
-      tem_nao_conforme: porLacre ? (S.lacreInfo || {}).alerta === "AMARELO" || itens.some(i => S.resp[i.id].sit === "N") : itens.some(i => S.resp[i.id].sit === "N") || itens.some(i => i.tipo === "lista" && opcoes(i.texto_se).includes(S.resp[i.id].valor)),
+      tem_nao_conforme: combBaixo || (porLacre ? (S.lacreInfo || {}).alerta === "AMARELO" || itens.some(i => S.resp[i.id].sit === "N") : itens.some(i => S.resp[i.id].sit === "N") || itens.some(i => i.tipo === "lista" && opcoes(i.texto_se).includes(S.resp[i.id].valor))),
       respostas: itens.map(i => { const r = S.resp[i.id];
-        return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: ehFora(i) && r.sit === "N" ? "funcionando: " + (r.qtdOk || "0") : r.qtd ?? "", situacao: r.pulado ? "Não feito" : r.sit ? SIT[r.sit] : (r.valor || ""), descricao: r.pulado ? "Pulado: cilindro sem pressão" : (r.desc || "").trim(), com_problema: r.sit === "N" && pedeQtdProb(i) ? String(r.qtdProb || "") : "", foto: r.foto || "", foto_em: r.fotoEm || "" }; }),
+        return { item_id: i.id, item: i.nome, bloco: i.bloco, tipo: i.tipo, quantidade: ehFora(i) && r.sit === "N" ? "funcionando: " + (r.qtdOk || "0") : r.qtd ?? "", situacao: r.pulado ? "Não feito" : r.sit ? SIT[r.sit] : (r.valor || ""), descricao: r.pulado ? "Pulado: cilindro sem pressão" : resDesc(i, r) || (r.desc || "").trim(), com_problema: r.sit === "N" && pedeQtdProb(i) ? String(r.qtdProb || "") : "", foto: r.foto || (r.sit === "C" && r.res ? r.fotoRes || "" : ""), foto_em: r.fotoEm || (r.sit === "C" && r.res ? r.fotoResEm || "" : "") }; }).concat(combBaixo ? [{ item_id: "COMBUSTIVEL_BAIXO", item: "Combustível abaixo de 1/2", bloco: "Combustível", tipo: "status", quantidade: "", situacao: "Não conforme", descricao: "Nível: " + S.cab.combustivel, com_problema: "", foto: "", foto_em: "" }] : []),
       modo: porLacre ? "lacre" : "item", lacre: porLacre ? S.lacre : "", lacre_ncs: porLacre && (S.lacreInfo || {}).alerta === "AMARELO" ? (S.lacreInfo.ncs || []) : [],
       lacre_novo: pedeLacreNovo ? listaLacres().join(", ") : "", lacres_lista: porLacre ? (S.lacreLista || []) : pedeLacreNovo ? listaLacres() : [], num_bunker: c.id === "BUNKER" ? S.numFixo || "" : "", num_radio: c.id === "RADIO" ? S.numFixo || "" : "",
       status_final: S.status === "NOP" ? "NÃO OPERACIONAL" : "OPERACIONAL", status_motivo: S.status === "NOP" ? (S.statusMotivo || "").trim() : "",
@@ -788,6 +811,7 @@ function telaFinal() {
       el("div", { class: vermB ? "erro" : "sucesso" }, vermB ? "🔴 NÃO OPERACIONAL – " + (foraZero.length && !ncDentro.length ? "nenhuma funcionando: " : "algum item teve resposta Não: ") + listaNC.join("; ") : "🟢 OPERACIONAL – todos os itens estão certos."))
     : el("div", { class: "bloco" }, el("h2", {}, "Status do equipamento"),
       el("p", { class: "info", style: "margin:0" }, foraEscolhe ? "Com problema: " + listaNC.join("; ") + ". Por isso não pode ser Operacional. O kit pode ser usado assim?"
+        : combBaixo ? "Combustível abaixo de meio tanque (" + S.cab.combustivel + "): fica como pendência. Não pode ser Operacional sem alterações. A ambulância pode ser usada assim?"
         : corA && temNC ? "Há item faltando ou com problema, por isso não pode ser Operacional. O kit pode ser usado assim?" : "Depois de conferir tudo: o equipamento está pronto para uso?"),
       el("div", { class: "sit" }, bts), motivo),
     el("div", { class: "bloco" }, el("label", { class: "rot", for: "pin" }, "Senha pessoal"), pin,
@@ -851,7 +875,7 @@ async function telaFila() {
 /* ===== Início ===== */
 (async function () {
   if ("serviceWorker" in navigator && location.protocol === "https:" && !MODO_DEMO) { try { navigator.serviceWorker.register("sw.js"); } catch (e) {} }
-  await abrirDB(); await carregarConfig();
+  await abrirDB(); await carregarConfig(); PEND = (await cfgLer("pend")) || null;
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   const instalado = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
   if (!MODO_DEMO && (!instalado || !db)) $("#tela").before(el("div", { class: "alerta-nav" }, !db
