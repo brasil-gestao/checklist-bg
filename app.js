@@ -1,7 +1,10 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.20";
+const VERSAO_APP = "0.9.21";
+/* 0.9.21 (Magno 06/12): texto de item com alteração / não operacional precisa ter no mínimo 15 letras e 3 palavras (a foto já era obrigatória desde a 0.9.19) */
+const TXT_MIN = 15, TXT_PAL = 3, TXT_REGRA = "mínimo " + TXT_MIN + " letras e " + TXT_PAL + " palavras";
+const textoOk = t => { const x = String(t || "").trim(); return x.length >= TXT_MIN && x.split(/\s+/).filter(w => /[0-9A-Za-zÀ-ÿ]/.test(w)).length >= TXT_PAL; };
 const FOTO_NC = true;   // 0.9.19 (Magno 29/11 11:40): todo NÃO / Não conforme exige foto da pendência, em TODOS os checklists (inclusive os que forem criados depois)
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqprpvQazbTNF9wAdGRIJA-wSmx_kWhV6sgCiiZ21D2Gn7yy2Wl4Cgpq3XWRiWHohu7w/exec"; // endereço do receptor (Google Apps Script) — preenchido na ligação
 const MODO_DEMO = !!window.CONFIG_DEMO;
@@ -721,14 +724,14 @@ function telaItens() {
     if (it.tipo === "quantidade_status" || it.tipo === "status") {
       if (!r.sit) f.push(ehPasso(it) ? "Faça o passo e toque em Feito." : CORES_B.includes(c.id) ? "Responda Sim ou Não." : itemNA(c, it) ? "Escolha Conforme, Não conforme ou Não se aplica." : "Escolha Conforme ou Não conforme.");
       if (it.tipo === "quantidade_status" && r.sit === "C" && r.qtd === "0") f.push("Quantidade zero não pode ser Conforme. Se está faltando, marque Não conforme e descreva.");
-      if (r.sit === "N" && (r.desc || "").trim().length < 3) f.push(CORES_B.includes(c.id) ? "Descreva o que está acontecendo." : "Descreva a não conformidade.");
+      if (r.sit === "N" && !textoOk(r.desc)) f.push((CORES_B.includes(c.id) ? "Descreva o que está acontecendo" : "Descreva a não conformidade") + " (" + TXT_REGRA + ").");
       if (r.sit === "N" && ehFora(it) && (r.qtdOk === undefined || r.qtdOk === "")) f.push("Diga quantas estão funcionando.");
       if (r.sit === "N" && pedeQtdProb(it) && !(Number(r.qtdProb) >= 1)) f.push("Diga quantos estão com problema.");
       if (r.sit === "N" && pedeQtdProb(it) && Number(r.qtdProb) > (HER[it.id] ? herBoas(HER[it.id]) : qtdTotal(it))) f.push(HER[it.id] ? "Só " + herBoas(HER[it.id]) + " estão boas: o número com problema não pode ser maior." : "São " + qtdTotal(it) + " no total: o número com problema não pode ser maior.");
       if (r.sit === "N" && FOTO_NC && !r.foto) f.push("Bata a foto da não conformidade.");
     } else if (it.tipo === "lista") {
       if (!r.valor) f.push("Escolha uma opção.");
-      if (r.valor && opcoes(it.texto_se).includes(r.valor) && (r.desc || "").trim().length < 5) f.push("Explique o motivo (pelo menos 5 letras).");
+      if (r.valor && opcoes(it.texto_se).includes(r.valor) && !textoOk(r.desc)) f.push("Explique o motivo (" + TXT_REGRA + ").");
     } else if (it.tipo === "numero") { if (!r.valor) f.push("Falta o número."); }
     else if (it.tipo === "texto") { if (!(r.valor || "").trim()) f.push("Falta preencher."); }
     return f;
@@ -869,7 +872,7 @@ function telaFinal() {
   function faltas() { const f = [];
     if (!S.foto && !semFoto) f.push("Falta a foto do equipamento.");
     if (!S.status) f.push("Marque o status do equipamento: Operacional ou Não operacional.");
-    else if (S.status === "NOP" && (S.statusMotivo || "").trim().length < 3) f.push("Escreva por que o equipamento não está operacional.");
+    else if (S.status === "NOP" && !S.statusAuto && !textoOk(S.statusMotivo)) f.push("Escreva por que o equipamento não está operacional (" + TXT_REGRA + ").");
     if (pin.value.length !== 6) f.push("Digite a sua senha de 6 números.");
     if (pedeLacreNovo && pendL.some(i => !lacreNorm(S.lacresNovos[i]))) f.push(DL.length > 1 ? "Lacre de novo e informe o número de cada lacre novo." : "Lacre a bolsa e informe o número do lacre novo.");
     if (!decl.checked) f.push("Marque a declaração de que você inspecionou pessoalmente.");
