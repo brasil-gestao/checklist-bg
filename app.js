@@ -1,7 +1,8 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.21";
+const VERSAO_APP = "0.9.22";
+/* 0.9.22 (Magno 06/12): campo Turno com as 6 escalas (Alfa 07, Alfa 10, Bravo 19, Charlie 07, Charlie 10, Delta 19); o turno gravado continua T07/T10/T19 e a escala vai em payload.escala; já vem marcada pela escala do mês (CFG.escala: matrícula + data do plantão), o bombeiro pode trocar */
 /* 0.9.21 (Magno 06/12): texto de item com alteração / não operacional precisa ter no mínimo 15 letras e 3 palavras (a foto já era obrigatória desde a 0.9.19) */
 const TXT_MIN = 15, TXT_PAL = 3, TXT_REGRA = "mínimo " + TXT_MIN + " letras e " + TXT_PAL + " palavras";
 const textoOk = t => { const x = String(t || "").trim(); return x.length >= TXT_MIN && x.split(/\s+/).filter(w => /[0-9A-Za-zÀ-ÿ]/.test(w)).length >= TXT_PAL; };
@@ -139,7 +140,7 @@ function blocoHer(hs, aoMudar, soNao) {
   }
   desenhar(); return caixa;
 }
-const S = { contrato: "", matricula: "", nome: "", turno: "", inicioSessao: null, ck: null, inicio: null, cab: {}, resp: {}, foto: null, fotoEm: null };
+const S = { contrato: "", matricula: "", nome: "", turno: "", escala: "", escalaManual: false, inicioSessao: null, ck: null, inicio: null, cab: {}, resp: {}, foto: null, fotoEm: null };
 
 /* ===== Lista (planilha-mestre) ===== */
 async function carregarConfig() {
@@ -394,6 +395,29 @@ function telaAcesso() {
     erro, ok);
 }
 
+/* ===== 0.9.22: escalas ===== */
+const ESCALAS = ["Alfa 07", "Alfa 10", "Bravo 19", "Charlie 07", "Charlie 10", "Delta 19"];
+const escHora = r => (String(r).match(/(\d{1,2})\s*$/) || [])[1];
+const escTurno = (r, turnos) => { const h = escHora(r); if (!h) return null;
+  return (turnos || []).find(t => String(t.id).replace(/\D/g, "").padStart(2, "0") === h.padStart(2, "0")) || null; };
+const escNorm = r => { const x = String(r || "").trim().replace(/\s+/g, " "); const e = ESCALAS.find(o => o.toLowerCase() === x.toLowerCase()); return e || x; };
+const escData = d => { const x = String(d || "").trim(); let m = x.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[1] + "-" + m[2] + "-" + m[3];
+  m = x.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : ""; };
+/* A escala prevista para o bombeiro agora: entre os plantões dele na escala (ontem a +2 dias), o de início mais recente
+   até 2 h à frente e no máximo 16 h atrás (o turno da noite depois da meia-noite continua sendo o do dia anterior). */
+function escPrevista(mat, turnos) {
+  if (!mat || !CFG || !Array.isArray(CFG.escala)) return "";
+  const agora = Date.now(); let melhor = "", melhorIni = -Infinity;
+  for (const e of CFG.escala) {
+    if (String(e.mat || e.matricula || "").trim() !== String(mat).trim()) continue;
+    const rot = escNorm(e.escala), t = escTurno(rot, turnos), d = escData(e.data); if (!t || !d) continue;
+    const ini = t.inicio || (escHora(rot) + ":00"); const [h, m] = String(ini).split(":").map(Number);
+    const [a, mo, di] = d.split("-").map(Number); const ts = new Date(a, mo - 1, di, h, m || 0).getTime();
+    if (ts <= agora + 2 * 3600e3 && ts >= agora - 16 * 3600e3 && ts > melhorIni) { melhor = rot; melhorIni = ts; }
+  }
+  return melhor;
+}
+
 function telaInicio() {
   barra();
   if (!S.contrato) S.contrato = CFG.contratos[0].id;
@@ -401,12 +425,28 @@ function telaInicio() {
   const funcs = CFG.funcionarios.filter(f => f.contrato === S.contrato).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const mat = el("strong", {}, S.matricula || "—");
   const erro = el("div", { class: "erro", hidden: true });
-  const selContrato = el("select", { id: "contrato", onchange: e => { S.contrato = e.target.value; S.matricula = ""; S.turno = ""; telaInicio(); } },
+  const selContrato = el("select", { id: "contrato", onchange: e => { S.contrato = e.target.value; S.matricula = ""; S.turno = ""; S.escala = ""; S.escalaManual = false; telaInicio(); } },
     CFG.contratos.map(c => el("option", { value: c.id, selected: c.id === S.contrato }, c.nome)));
-  const selNome = el("select", { id: "nome", onchange: e => { const f = funcs.find(x => x.matricula === e.target.value); S.matricula = f ? f.matricula : ""; S.nome = f ? f.nome : ""; if (f && !S.inicioSessao) S.inicioSessao = agoraISO(); mat.textContent = S.matricula || "—"; erro.hidden = true; } },
+  const selNome = el("select", { id: "nome", onchange: e => { const f = funcs.find(x => x.matricula === e.target.value); S.matricula = f ? f.matricula : ""; S.nome = f ? f.nome : ""; if (f && !S.inicioSessao) S.inicioSessao = agoraISO(); mat.textContent = S.matricula || "—"; erro.hidden = true; marcarEscala(); } },
     el("option", { value: "" }, "Escolha o seu nome"), funcs.map(f => el("option", { value: f.matricula, selected: f.matricula === S.matricula }, f.nome)));
-  const selTurno = el("select", { id: "turno", onchange: e => { S.turno = e.target.value; erro.hidden = true; } },
-    el("option", { value: "" }, "Escolha o turno de hoje"), turnos.map(t => el("option", { value: t.id, selected: t.id === S.turno }, t.nome)));
+  /* 0.9.22: as 6 escalas; o valor é o rótulo e o turno (T07/T10/T19) sai da hora do rótulo */
+  const opEsc = ESCALAS.filter(r => escTurno(r, turnos));
+  const usaEsc = opEsc.length > 0;
+  const dica = el("p", { class: "info", style: "margin:6px 0 0", hidden: true });
+  const selTurno = usaEsc
+    ? el("select", { id: "turno", onchange: e => { S.escala = e.target.value; const t = escTurno(S.escala, turnos); S.turno = t ? t.id : ""; S.escalaManual = true; erro.hidden = true; mostrarDica(); } },
+        el("option", { value: "" }, "Escolha o turno de hoje"), opEsc.map(r => el("option", { value: r, selected: r === S.escala }, r + " · " + ((escTurno(r, turnos) || {}).nome || ""))))
+    : el("select", { id: "turno", onchange: e => { S.turno = e.target.value; S.escala = ""; erro.hidden = true; } },
+        el("option", { value: "" }, "Escolha o turno de hoje"), turnos.map(t => el("option", { value: t.id, selected: t.id === S.turno }, t.nome)));
+  function mostrarDica() { if (!usaEsc) return; const prev = escPrevista(S.matricula, turnos);
+    if (!S.matricula) { dica.hidden = true; return; }
+    dica.textContent = !prev ? "Você não está na escala deste horário. Escolha o turno em que está trabalhando (troca ou extra)."
+      : prev === S.escala ? "Marcado pela escala. Se for troca ou extra, mude aqui." : "Pela escala você estaria na " + prev + ". Confira se é troca ou extra.";
+    dica.hidden = false; }
+  function marcarEscala() { if (!usaEsc) return; if (!S.escalaManual) { const prev = escPrevista(S.matricula, turnos);
+      S.escala = prev; const t = escTurno(prev, turnos); S.turno = t ? t.id : ""; selTurno.value = prev; }
+    mostrarDica(); }
+  if (usaEsc && S.escala && !opEsc.includes(S.escala)) { S.escala = ""; S.turno = ""; }
   const seguir = el("button", { class: "btn btn-pri", onclick: async () => {
     const f = []; if (!S.matricula) f.push("Escolha o seu nome."); if (!S.turno) f.push("Escolha o turno.");
     if (f.length) { erro.replaceChildren("Antes de continuar:", el("ul", {}, f.map(t => el("li", {}, t)))); erro.hidden = false; return; }
@@ -418,10 +458,11 @@ function telaInicio() {
     el("div", { class: "bloco" },
       el("div", {}, el("label", { class: "rot", for: "contrato" }, "Contrato"), selContrato),
       el("div", {}, el("label", { class: "rot", for: "nome" }, "Seu nome"), selNome, el("p", { class: "info", style: "margin:6px 0 0" }, "Matrícula: ", mat)),
-      el("div", {}, el("label", { class: "rot", for: "turno" }, "Turno"), selTurno)),
+      el("div", {}, el("label", { class: "rot", for: "turno" }, "Turno"), selTurno, dica)),
     erro, seguir, el("button", { class: "btn btn-sec", onclick: telaAcesso }, "Criar meu acesso (primeira vez ou senha nova)"),
     el("button", { class: "btn btn-sec", onclick: telaFila }, "Ver fila de envio"),
     el("button", { class: "voltar", style: "align-self:center", onclick: telaAcesso }, "Esqueci minha senha"));
+  marcarEscala();
 }
 
 /* Esqueceu a senha: pede código novo por e-mail e ativa de novo (cria senha nova). Sem senha provisória. */
@@ -890,7 +931,7 @@ function telaFinal() {
     }
     const fim = agoraISO(), itens = itensF, campos = (CFG.campos || []).filter(x => x.checklist === c.id);
     const payload = { id: uid(), versao_app: VERSAO_APP, versao_lista: CFG.versao_lista, contrato: S.contrato, checklist_id: c.id, checklist: c.nome,
-      matricula: S.matricula, nome: S.nome, turno: S.turno, inicio_sessao: S.inicioSessao, inicio_checklist: S.inicio, fim,
+      matricula: S.matricula, nome: S.nome, turno: S.turno, escala: S.escala || "", inicio_sessao: S.inicioSessao, inicio_checklist: S.inicio, fim,
       plantao: chavePlantao(c, S.matricula, S.turno, S.inicio),
       correcao_de: S.corrige ? S.corrige.id : "", correcao_alerta: S.corrige ? S.corrige.alerta : "",
       senha_hash: hPin,
