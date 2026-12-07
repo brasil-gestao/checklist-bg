@@ -1,0 +1,160 @@
+{
+ "app": "Checklist BG",
+ "atual": {
+  "versao": "0.9.24",
+  "data": "2026-12-07",
+  "resumo": "O app procura versão nova sozinho ao abrir e ao voltar para ele, e instala na identificação ou na lista"
+ },
+ "historico": [
+  {
+   "versao": "0.9.24",
+   "data": "2026-12-07",
+   "resumo": "O app procura versão nova sozinho ao abrir e ao voltar para ele, e instala na identificação ou na lista"
+  },
+  {
+   "versao": "0.9.23",
+   "data": "2026-12-07",
+   "resumo": "Botão Atualizar instala a versão nova na hora"
+  },
+  {
+   "versao": "0.9.22",
+   "data": "2026-12-06",
+   "resumo": "Campo Turno com as 6 escalas (Alfa 07, Alfa 10, Bravo 19, Charlie 07, Charlie 10, Delta 19), já marcada pela escala do mês"
+  },
+  {
+   "versao": "0.9.21",
+   "data": "2026-12-06",
+   "resumo": "Texto mínimo de 15 letras e 3 palavras em item com alteração e não operacional"
+  },
+  {
+   "versao": "0.9.20",
+   "data": "2026-12-01",
+   "resumo": "Bloco Itens com alterações no início do checklist"
+  },
+  {
+   "versao": "0.9.19",
+   "data": "2026-11-29",
+   "resumo": "Foto da pendência obrigatória em todo Não / Não conforme"
+  },
+  {
+   "versao": "0.9.18",
+   "data": "2026-11-29",
+   "resumo": "Pendências dinâmicas e combustível abaixo de 1/2 vira pendência"
+  },
+  {
+   "versao": "0.9.17",
+   "data": "2026-11-28",
+   "resumo": "Quantos estão com problema; rádio contado por número"
+  },
+  {
+   "versao": "0.9.16",
+   "data": "2026-11-28",
+   "resumo": "Faixa do topo mostra o número da lista do dia"
+  },
+  {
+   "versao": "0.9.15",
+   "data": "2026-11-28",
+   "resumo": "Cilindro sem pressão pula o resto da inspeção (Não operacional automático)"
+  },
+  {
+   "versao": "0.9.14",
+   "data": "2026-11-28",
+   "resumo": "Campos de lacre dizem de onde é cada lacre"
+  },
+  {
+   "versao": "0.9.13",
+   "data": "2026-11-28",
+   "resumo": "Rádio com algum Não deixa escolher Operacional com alterações ou Não operacional"
+  },
+  {
+   "versao": "0.9.12",
+   "data": "2026-11-28",
+   "resumo": "Botão Atualizar no topo"
+  },
+  {
+   "versao": "0.9.11",
+   "data": "2026-11-28",
+   "resumo": "Rádios 01–05 travados por turno; SN conferido"
+  },
+  {
+   "versao": "0.9.10",
+   "data": "2026-11-28",
+   "resumo": "Lacres em qualquer ordem; itens fora da bolsa sempre perguntados"
+  },
+  {
+   "versao": "0.9.9",
+   "data": "2026-11-28",
+   "resumo": "Kits novos, lacres de vários volumes, bunkers 01–05 travados por turno"
+  },
+  {
+   "versao": "0.9.8",
+   "data": "2026-11-27",
+   "resumo": "Bolsas por lacre ou item por item"
+  },
+  {
+   "versao": "0.9.7",
+   "data": "2026-11-27",
+   "resumo": "Faixa do topo com lista do dia e versão"
+  },
+  {
+   "versao": "0.9.6",
+   "data": "2026-11-27",
+   "resumo": "Mensagem aparece no cartão tocado"
+  },
+  {
+   "versao": "0.9.5",
+   "data": "2026-11-27",
+   "resumo": "Situação do plantão em cores e correção de pendência"
+  },
+  {
+   "versao": "0.9.4",
+   "data": "2026-11-25",
+   "resumo": "Criar meu acesso (senha no celular da base)"
+  },
+  {
+   "versao": "0.9.3",
+   "data": "2026-11-14",
+   "resumo": "Instalação no Chrome do iPhone"
+  },
+  {
+   "versao": "0.9.2",
+   "data": "2026-11-14",
+   "resumo": "Sempre busca a versão mais nova"
+  },
+  {
+   "versao": "0.9.1",
+   "data": "2026-11-14",
+   "resumo": "Instruções de instalação no iPhone"
+  },
+  {
+   "versao": "0.9.0",
+   "data": "2026-11-10",
+   "resumo": "Status final do equipamento"
+  },
+  {
+   "versao": "0.8.1",
+   "data": "2026-11-10",
+   "resumo": "Esqueci minha senha"
+  },
+  {
+   "versao": "0.8.0",
+   "data": "2026-11-10",
+   "resumo": "Senha criada na ativação"
+  },
+  {
+   "versao": "0.7.2",
+   "data": "2026-11-10",
+   "resumo": "Código de ativação preso à matrícula"
+  },
+  {
+   "versao": "0.4.1",
+   "data": "2026-11-09",
+   "resumo": "Ajustes visuais"
+  },
+  {
+   "versao": "0.4.0",
+   "data": "2026-11-09",
+   "resumo": "Primeira versão do piloto SVV"
+  }
+ ]
+}

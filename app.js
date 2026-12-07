@@ -1,7 +1,8 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.23";
+const VERSAO_APP = "0.9.24";
+/* 0.9.24 (Magno 07/12): o app procura versão nova sozinho ao abrir e ao voltar para ele; na identificação ou na lista instala sozinho; no meio de um checklist mostra a faixa amarela e instala quando ele voltar para a lista */
 /* 0.9.23 (Magno 07/12): o botão Atualizar também instala a versão nova do app na hora (só na tela de identificação ou na lista, nunca no meio de um checklist); volta para a mesma tela com nome e turno; a fila de envio não é apagada */
 /* 0.9.22 (Magno 06/12): campo Turno com as 6 escalas (Alfa 07, Alfa 10, Bravo 19, Charlie 07, Charlie 10, Delta 19); o turno gravado continua T07/T10/T19 e a escala vai em payload.escala; já vem marcada pela escala do mês (CFG.escala: matrícula + data do plantão), o bombeiro pode trocar */
 /* 0.9.21 (Magno 06/12): texto de item com alteração / não operacional precisa ter no mínimo 15 letras e 3 palavras (a foto já era obrigatória desde a 0.9.19) */
@@ -199,17 +200,33 @@ async function enviarFila() {
 window.addEventListener("online", enviarFila);
 /* 0.9.12: botão Atualizar no topo (pedido do Magno) – envia a fila, baixa a lista nova e busca no sistema o que já foi feito */
 let atualizarTela = null;
+/* 0.9.24: procura versão nova sozinho (ao abrir, ao voltar para o app e a cada 30 min com o app na tela) */
+let versaoPronta = false, ultimaBusca = 0;
+function mostrarFaixaVersao() {
+  versaoPronta = true; if (document.getElementById("faixaVersao")) return;
+  const f = el("div", { id: "faixaVersao", style: "background:#FFF3C4;color:#5a4500;border:1px solid #f0c040;border-radius:8px;padding:10px 12px;margin:8px 0;font-weight:600" },
+    "Versão nova disponível. Ao terminar este checklist, toque em Atualizar.");
+  const t = document.getElementById("tela"); if (t) t.before(f);
+}
+async function buscarVersaoNova(forcar) {
+  if (MODO_DEMO && !window.TESTE_SW) return; if (!navigator.onLine) return;
+  if (!forcar && Date.now() - ultimaBusca < 60000) return; ultimaBusca = Date.now();
+  await aplicarVersaoNova(null);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") buscarVersaoNova(); });
+setInterval(() => { if (document.visibilityState === "visible") buscarVersaoNova(true); }, 30 * 60000);
 /* 0.9.23: instala a versão nova (se houver) quando é seguro: tela de identificação ou lista de checklists */
 const telaSegura = () => !!((atualizarTela && atualizarTela.vivo()) || document.getElementById("nome"));
 async function aplicarVersaoNova(bt) {
   try {
-    if (!("serviceWorker" in navigator) || MODO_DEMO || !navigator.onLine) return false;
+    if (!("serviceWorker" in navigator) || (MODO_DEMO && !window.TESTE_SW) || !navigator.onLine) return false;
     const reg = await navigator.serviceWorker.getRegistration(); if (!reg) return false;
     await reg.update().catch(() => {});
     if (!reg.waiting && reg.installing) await new Promise(ok => { const w = reg.installing, t = setTimeout(ok, 12000);
       w.addEventListener("statechange", () => { if (w.state === "installed" || w.state === "redundant") { clearTimeout(t); ok(); } }); });
     if (!reg.waiting) return false;
-    if (!telaSegura()) { if (bt) bt.textContent = "Versão nova pronta: toque em Atualizar na lista"; return false; }
+    if (!telaSegura()) { if (bt) bt.textContent = "Versão nova pronta: toque em Atualizar na lista"; mostrarFaixaVersao(); return false; }
+    if (!bt) { try { const t = Number(sessionStorage.getItem("cbg_tentou") || 0); if (Date.now() - t < 120000) return false; sessionStorage.setItem("cbg_tentou", String(Date.now())); } catch (e) {} }
     try { sessionStorage.setItem("cbg_volta", JSON.stringify({ contrato: S.contrato, matricula: S.matricula, nome: S.nome, turno: S.turno, escala: S.escala, escalaManual: S.escalaManual,
       inicioSessao: S.inicioSessao, lista: !!(atualizarTela && atualizarTela.vivo()) })); } catch (e) {}
     if (bt) bt.textContent = "⬆️ Instalando versão nova…";
@@ -261,7 +278,8 @@ function camera(fotoAtual, aoBater, rotuloSimular) {
 
 /* ===== Telas ===== */
 function barra(...b) { $("#barraDentro").replaceChildren(...b); $("#barra").hidden = b.length === 0; }
-function tela(...filhos) { pararCamera(); $("#tela").replaceChildren(...filhos.filter(f => f != null)); window.scrollTo(0, 0); }
+function tela(...filhos) { pararCamera(); $("#tela").replaceChildren(...filhos.filter(f => f != null)); window.scrollTo(0, 0);
+  if (versaoPronta) setTimeout(() => { if (telaSegura()) aplicarVersaoNova(null); }, 400); }   // 0.9.24: voltou para a lista → instala
 
 /* No iPhone, o Safari e o app instalado guardam dados separados: só deixa ativar pelo ícone */
 const ehIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -1074,4 +1092,5 @@ async function telaFila() {
         S.turno = (CFG.turnos || []).some(t => t.id === v.turno && t.contrato === v.contrato) ? v.turno : ""; } }
     if (v && v.lista && S.matricula && S.turno && temSenha(S.matricula)) await telaEscolha(); else telaInicio(); }
   await atualizarChip(); enviarFila();
+  setTimeout(() => buscarVersaoNova(true), 3000);   // 0.9.24: ao abrir
 })();
