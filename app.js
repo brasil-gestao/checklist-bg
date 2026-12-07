@@ -1,7 +1,8 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.22";
+const VERSAO_APP = "0.9.23";
+/* 0.9.23 (Magno 07/12): o botão Atualizar também instala a versão nova do app na hora (só na tela de identificação ou na lista, nunca no meio de um checklist); volta para a mesma tela com nome e turno; a fila de envio não é apagada */
 /* 0.9.22 (Magno 06/12): campo Turno com as 6 escalas (Alfa 07, Alfa 10, Bravo 19, Charlie 07, Charlie 10, Delta 19); o turno gravado continua T07/T10/T19 e a escala vai em payload.escala; já vem marcada pela escala do mês (CFG.escala: matrícula + data do plantão), o bombeiro pode trocar */
 /* 0.9.21 (Magno 06/12): texto de item com alteração / não operacional precisa ter no mínimo 15 letras e 3 palavras (a foto já era obrigatória desde a 0.9.19) */
 const TXT_MIN = 15, TXT_PAL = 3, TXT_REGRA = "mínimo " + TXT_MIN + " letras e " + TXT_PAL + " palavras";
@@ -198,12 +199,32 @@ async function enviarFila() {
 window.addEventListener("online", enviarFila);
 /* 0.9.12: botão Atualizar no topo (pedido do Magno) – envia a fila, baixa a lista nova e busca no sistema o que já foi feito */
 let atualizarTela = null;
+/* 0.9.23: instala a versão nova (se houver) quando é seguro: tela de identificação ou lista de checklists */
+const telaSegura = () => !!((atualizarTela && atualizarTela.vivo()) || document.getElementById("nome"));
+async function aplicarVersaoNova(bt) {
+  try {
+    if (!("serviceWorker" in navigator) || MODO_DEMO || !navigator.onLine) return false;
+    const reg = await navigator.serviceWorker.getRegistration(); if (!reg) return false;
+    await reg.update().catch(() => {});
+    if (!reg.waiting && reg.installing) await new Promise(ok => { const w = reg.installing, t = setTimeout(ok, 12000);
+      w.addEventListener("statechange", () => { if (w.state === "installed" || w.state === "redundant") { clearTimeout(t); ok(); } }); });
+    if (!reg.waiting) return false;
+    if (!telaSegura()) { if (bt) bt.textContent = "Versão nova pronta: toque em Atualizar na lista"; return false; }
+    try { sessionStorage.setItem("cbg_volta", JSON.stringify({ contrato: S.contrato, matricula: S.matricula, nome: S.nome, turno: S.turno, escala: S.escala, escalaManual: S.escalaManual,
+      inicioSessao: S.inicioSessao, lista: !!(atualizarTela && atualizarTela.vivo()) })); } catch (e) {}
+    if (bt) bt.textContent = "⬆️ Instalando versão nova…";
+    let foi = false; const recarregar = () => { if (!foi) { foi = true; location.reload(); } };
+    navigator.serviceWorker.addEventListener("controllerchange", recarregar);
+    reg.waiting.postMessage("atualizar"); setTimeout(recarregar, 4000);
+    return true;
+  } catch (e) { return false; }
+}
 async function botaoAtualizar(bt) {
   if (bt.disabled) return; bt.disabled = true; bt.textContent = "⏳ Atualizando…";
   try { await enviarFila();
     if (atualizarTela && atualizarTela.vivo()) { const antes = CFG && CFG.versao_lista; await atualizarLista(); textoFaixa();   // só na tela da lista (nunca no meio de um checklist)
       if (CFG && CFG.versao_lista !== antes) await telaEscolha(); else await atualizarTela.run(); }
-    try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) reg.update(); } catch (e) {}
+    if (await aplicarVersaoNova(bt)) return;   // 0.9.23: recarrega com a versão nova
     bt.textContent = navigator.onLine ? "✓ Atualizado " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "Sem internet";
   } catch (e) { bt.textContent = "Tente de novo"; }
   setTimeout(() => { bt.textContent = "🔄 Atualizar"; bt.disabled = false; }, 2500);
@@ -1044,6 +1065,13 @@ async function telaFila() {
     ? "Atenção: este navegador não está guardando os dados (aba anônima ou bloqueio). Os checklists podem se perder. Use o Checklist BG pelo ícone na tela inicial."
     : "Você está usando o Checklist BG pelo navegador. Para não perder checklists nem a ativação, instale na tela inicial (guia de instalação) e use sempre pelo ícone. Não use aba anônima."));
   if (!CFG) { $("#faixa").textContent = "App " + VERSAO_APP; telaAtivar(); }
-  else { textoFaixa(); telaInicio(); }
+  else { textoFaixa();
+    /* 0.9.23: depois de instalar a versão nova pelo botão Atualizar, volta para a mesma tela */
+    let v = null; try { v = JSON.parse(sessionStorage.getItem("cbg_volta") || "null"); sessionStorage.removeItem("cbg_volta"); } catch (e) {}
+    if (v && v.contrato && CFG.contratos.some(c => c.id === v.contrato)) { S.contrato = v.contrato;
+      const f = v.matricula && (CFG.funcionarios || []).find(x => x.matricula === v.matricula && x.contrato === v.contrato);
+      if (f) { S.matricula = f.matricula; S.nome = f.nome; S.inicioSessao = v.inicioSessao || null; S.escala = v.escala || ""; S.escalaManual = !!v.escalaManual;
+        S.turno = (CFG.turnos || []).some(t => t.id === v.turno && t.contrato === v.contrato) ? v.turno : ""; } }
+    if (v && v.lista && S.matricula && S.turno && temSenha(S.matricula)) await telaEscolha(); else telaInicio(); }
   await atualizarChip(); enviarFila();
 })();
