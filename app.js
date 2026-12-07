@@ -1,7 +1,10 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.24";
+const VERSAO_APP = "0.9.25";
+/* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
+const turnoPlantao = t => (t === "T10" ? "T07" : t);
+const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
 /* 0.9.24 (Magno 07/12): o app procura versão nova sozinho ao abrir e ao voltar para ele; na identificação ou na lista instala sozinho; no meio de um checklist mostra a faixa amarela e instala quando ele voltar para a lista */
 /* 0.9.23 (Magno 07/12): o botão Atualizar também instala a versão nova do app na hora (só na tela de identificação ou na lista, nunca no meio de um checklist); volta para a mesma tela com nome e turno; a fila de envio não é apagada */
 /* 0.9.22 (Magno 06/12): campo Turno com as 6 escalas (Alfa 07, Alfa 10, Bravo 19, Charlie 07, Charlie 10, Delta 19); o turno gravado continua T07/T10/T19 e a escala vai em payload.escala; já vem marcada pela escala do mês (CFG.escala: matrícula + data do plantão), o bombeiro pode trocar */
@@ -528,7 +531,7 @@ function dataPlantao(turnoId, iso) {
   if (d.getHours() * 60 + d.getMinutes() < h * 60 + (m || 0) - 120) d.setDate(d.getDate() - 1);
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
-function chavePlantao(c, matricula, turnoId, iso) { return [S.contrato, dataPlantao(turnoId, iso), turnoId, c.id].concat(c.id === "RADIO" && S.numFixo ? ["R" + S.numFixo] : c.por_bombeiro ? [matricula] : []).join("|"); }   // 0.9.17: rádio conta por número (um bombeiro pode fazer mais de um)
+function chavePlantao(c, matricula, turnoId, iso) { return [S.contrato, dataPlantao(turnoId, iso), turnoPlantao(turnoId), c.id].concat(c.id === "RADIO" && S.numFixo ? ["R" + S.numFixo] : c.por_bombeiro ? [matricula] : []).join("|"); }   // 0.9.17: rádio conta por número (um bombeiro pode fazer mais de um)
 
 /* ===== Situação do plantão (app 0.9.5) =====
    O que já foi feito no plantão vem do sistema (todos os celulares) + da fila deste celular (ainda sem sinal).
@@ -554,11 +557,11 @@ async function buscarSituacao(prefixo) {
 }
 async function situacaoPlantao(prefixo, servidor) {
   const doServ = servidor || (await cfgLer("sit_" + prefixo)) || { itens: [] };
-  const lista = (doServ.itens || []).slice(), ids = new Set(lista.map(x => x.id));
+  const lista = (doServ.itens || []).map(x => Object.assign({}, x, { plantao: plNorm(x.plantao) })), ids = new Set(lista.map(x => x.id));
   for (const r of await filaListar()) {               // o que está neste celular e ainda não chegou ao sistema
-    const p = r.payload || {}; if (ids.has(r.id) || !String(r.plantao || "").startsWith(prefixo)) continue;
+    const p = r.payload || {}; if (ids.has(r.id) || !plNorm(r.plantao).startsWith(prefixo)) continue;
     const st = r.sit || (p.checklist_id ? { alerta: alertaDe(p), motivo: p.status_motivo || "", ncs: ncsDe(p), correcao_de: p.correcao_de || "" } : { alerta: "VERDE", motivo: "", ncs: [], correcao_de: "" });
-    lista.push(Object.assign({ id: r.id, checklist_id: r.checklist_id, matricula: r.matricula, nome: r.nome, fim: r.criado_em, plantao: r.plantao, local: r.situacao !== "enviado" }, st));
+    lista.push(Object.assign({ id: r.id, checklist_id: r.checklist_id, matricula: r.matricula, nome: r.nome, fim: r.criado_em, plantao: plNorm(r.plantao), local: r.situacao !== "enviado" }, st));
   }
   // a correção substitui o anterior; vale o mais recente de cada plantão
   const corrigidos = new Set(lista.map(x => x.correcao_de).filter(Boolean));
@@ -619,7 +622,7 @@ async function telaEscolha() {
   const t = CFG.turnos.find(x => x.id === S.turno);
   const permitidos = t.checklists === "todos" ? null : t.checklists.split(",").map(s => s.trim());
   const lista = CFG.checklists.filter(c => c.contrato === S.contrato && (!permitidos || permitidos.includes(c.id)));
-  const prefixo = [S.contrato, dataPlantao(S.turno), S.turno, ""].join("|");
+  const prefixo = [S.contrato, dataPlantao(S.turno), turnoPlantao(S.turno), ""].join("|");   // 0.9.25: 10h vê o plantão do dia (T07)
   const faixa = el("p", { class: "info sit-faixa" }, "Conferindo no sistema o que já foi feito neste plantão…");
   const aviso = el("div", { class: "aviso", hidden: true });
   const caixa = el("div", { class: "lista-check" });

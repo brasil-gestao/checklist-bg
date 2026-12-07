@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.24",
+  "versao": "0.9.25",
   "data": "2026-12-07",
-  "resumo": "O app procura versão nova sozinho ao abrir e ao voltar para ele, e instala na identificação ou na lista"
+  "resumo": "Turnos das 7h e das 10h viram um plantão só: o que um fez aparece feito para o outro (Bunker e Rádio continuam 1 por bombeiro)"
  },
  "historico": [
+  {
+   "versao": "0.9.25",
+   "data": "2026-12-07",
+   "resumo": "Turnos das 7h e das 10h viram um plantão só: o que um fez aparece feito para o outro (Bunker e Rádio continuam 1 por bombeiro)"
+  },
   {
    "versao": "0.9.24",
    "data": "2026-12-07",
