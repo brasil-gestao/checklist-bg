@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.26";
+const VERSAO_APP = "0.9.27";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -595,7 +595,7 @@ const LACRES_DEF = {
     { r: "Lacre 3 – Tenda", i: "KIT_START_01" }, { r: "Lacre 4 – Tenda", i: "KIT_START_02" }],   // 0.9.14 (Magno 02:41): nomes como a equipe fala
   KIT_BUSCA: [{ r: "Lacre 1 da bolsa laranja" }, { r: "Lacre 2 da bolsa laranja" }],
   MACA_SKED: [{ r: "Lacre 1 da bolsa verde" }, { r: "Lacre 2 da bolsa verde" }, { r: "Lacre 3 da bolsa verde" }],
-  KIT_CARROS: [{ r: "Bolsa Fire Blanket", i: "KIT_CARROS_01" }, { r: "Caixa vermelha e preta (F-500)", i: "KIT_CARROS_02" }, { r: "Extintor F-500 reserva nº 1", i: "KIT_CARROS_03" }, { r: "Extintor F-500 reserva nº 2", i: "KIT_CARROS_04" }] };
+  KIT_CARROS: [{ r: "Bolsa Fire Blanket (manta)", i: "KIT_CARROS_01" }, { r: "Extintor F-500", i: "KIT_CARROS_02" }] };   // 0.9.27 (Magno 08/12): saem os 2 extintores reserva; os 2 lacres ficam dentro da caixa vermelha e preta
 const LACRE_CKS = Object.keys(LACRES_DEF);
 /* 0.9.14: rótulo de cada campo de lacre diz de qual bolsa/volume ele é (Lacre N – onde fica) */
 const rotLacre = (d, i) => /^lacre\s*\d/i.test(d.r) ? d.r : "Lacre " + (i + 1) + " – " + d.r;
