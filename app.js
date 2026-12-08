@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.25";
+const VERSAO_APP = "0.9.26";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -580,7 +580,7 @@ async function situacaoPlantao(prefixo, servidor) {
 function travaAte(tid, ymd) { const fim = { T07: "19:00", T10: "22:00", T19: "07:00" }[tid] || "19:00", d = new Date(ymd + "T" + fim + ":00-03:00");
   if (tid === "T19") d.setDate(d.getDate() + 1); return d.getTime(); }
 const NUM_BUNKERS = ["01", "02", "03", "04", "05"];
-const RADIO_SN = { "01": "J368", "02": "00P7", "03": "6096", "04": "032S", "05": "03N2" };   // final do SN de cada rádio (Magno, 28/11)
+const RADIO_SN = { "01": "J368", "02": "00P7", "03": "6096", "04": "032S", "05": "00RC" };   // final do SN de cada rádio (Magno, 28/11; Rádio 05 trocado em 08/12: SN 752NRK00RC)
 const NUMERADOS = {
   BUNKER: { campo: "num_bunker", chave: "bunkers", oque: "bunker", nome: (c, n) => c.nome + " " + n, livre: "⏳ Livre – toque se este é o SEU bunker (número do capacete)" },
   RADIO: { campo: "num_radio", chave: "radios", oque: "rádio", nome: (c, n) => "Rádio " + n + " – SN final " + (RADIO_SN[n] || "?"), livre: "⏳ Livre – toque se este é o rádio que está com você (confira o SN)" } };

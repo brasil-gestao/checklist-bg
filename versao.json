@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.25",
-  "data": "2026-12-07",
-  "resumo": "Turnos das 7h e das 10h viram um plantão só: o que um fez aparece feito para o outro (Bunker e Rádio continuam 1 por bombeiro)"
+  "versao": "0.9.26",
+  "data": "2026-12-08",
+  "resumo": "Rádio 05 trocado: o final do SN agora é 00RC (SN 752NRK00RC)"
  },
  "historico": [
+  {
+   "versao": "0.9.26",
+   "data": "2026-12-08",
+   "resumo": "Rádio 05 trocado: o final do SN agora é 00RC (SN 752NRK00RC)"
+  },
   {
    "versao": "0.9.25",
    "data": "2026-12-07",
