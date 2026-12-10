@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.27",
-  "data": "2026-12-08",
-  "resumo": "Kit Incêndio em Carros Elétricos com 2 lacres (manta e extintor F-500, dentro da caixa vermelha e preta); saem os 2 extintores reserva"
+  "versao": "0.9.28",
+  "data": "2026-12-10",
+  "resumo": "Fila de envio não trava mais: checklist recusado fica marcado com o motivo e o app segue para os próximos; aviso na tela se o celular estiver desativado; o número de aguardando diminui a cada envio"
  },
  "historico": [
+  {
+   "versao": "0.9.28",
+   "data": "2026-12-10",
+   "resumo": "Fila de envio não trava mais: checklist recusado fica marcado com o motivo e o app segue para os próximos; aviso na tela se o celular estiver desativado; o número de aguardando diminui a cada envio"
+  },
   {
    "versao": "0.9.27",
    "data": "2026-12-08",

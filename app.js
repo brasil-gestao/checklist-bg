@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.27";
+const VERSAO_APP = "0.9.28";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -185,19 +185,48 @@ function textoFaixa() {
 
 /* ===== Fila de envio ===== */
 async function atualizarChip() {
-  const n = (await filaListar()).filter(r => r.situacao !== "enviado").length;
-  const c = $("#filaChip"); c.textContent = n ? n + " aguardando envio" : "Fila vazia"; c.classList.toggle("tem", n > 0);
+  const f = (await filaListar()).filter(r => r.situacao !== "enviado"), n = f.length, rec = f.filter(r => r.recusado).length;
+  const c = $("#filaChip"); c.textContent = n ? n + " aguardando envio" + (rec ? " · " + rec + " com problema" : "") : "Fila vazia"; c.classList.toggle("tem", n > 0);
+  avisoFila(f);
 }
-let enviando = false;
+/* 0.9.28: a fila nunca trava. Checklist recusado pelo sistema fica marcado com o motivo e o app segue para o próximo
+   (ele continua guardado e é tentado de novo no fim de cada rodada). Para a rodada só sem internet, sem resposta
+   ou quando o celular está desativado no sistema (erro "chave": todos seriam recusados). */
+let enviando = false, celularDesativado = false;
+function avisoFila(pend) {
+  const velho = document.getElementById("avisoFila"); if (velho) velho.remove();
+  const rec = (pend || []).filter(r => r.recusado); if (!rec.length) return;
+  const txt = celularDesativado
+    ? "Este celular está DESATIVADO no sistema e os checklists não estão saindo. Eles continuam guardados aqui. Avise o supervisor agora."
+    : "⚠ " + rec.length + (rec.length === 1 ? " checklist não foi aceito" : " checklists não foram aceitos") + " pelo sistema. Toque em \"Ver fila de envio\" para ver o motivo e avise o supervisor.";
+  const t = document.getElementById("tela"); if (!t) return;
+  t.before(el("div", { id: "avisoFila", style: "background:#FDE2E1;color:#8A1C14;border:2px solid #C0392B;border-radius:8px;padding:10px 12px;margin:8px 0;font-weight:700;line-height:1.35" }, txt));
+}
 async function enviarFila() {
   if (enviando) return; enviando = true;
-  try { for (const reg of (await filaListar()).filter(r => r.situacao !== "enviado")) {
+  try {
+    const pend = (await filaListar()).filter(r => r.situacao !== "enviado")
+      .sort((a, b) => (a.recusado ? 1 : 0) - (b.recusado ? 1 : 0) || String(a.criado_em || "").localeCompare(String(b.criado_em || "")));
+    for (const reg of pend) {
       if (MODO_DEMO) { reg.situacao = "enviado"; reg.enviado_em = agoraISO(); await filaSalvar(reg); continue; }
       if (!navigator.onLine) break;
-      try { const r = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ chave: CHAVE }, reg.payload)) });
-        const j = await r.json().catch(() => ({}));
-        if (j.ok) { reg.situacao = "enviado"; reg.enviado_em = agoraISO(); reg.payload = { id: reg.payload.id }; await filaSalvar(reg); } else break;
-      } catch (e) { break; } }
+      let r = null;
+      const ctrl = window.AbortController ? new AbortController() : null, limite = ctrl ? setTimeout(() => ctrl.abort(), 240000) : null;
+      try { r = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ chave: CHAVE }, reg.payload)), signal: ctrl ? ctrl.signal : undefined }); }
+      catch (e) { break; } // sem sinal ou sem resposta em 4 min: para e tenta de novo depois
+      finally { if (limite) clearTimeout(limite); }
+      const j = await r.json().catch(() => null);
+      if (j && j.ok) {
+        reg.situacao = "enviado"; reg.enviado_em = agoraISO(); reg.payload = { id: reg.payload.id }; delete reg.recusado; delete reg.motivo;
+        await filaSalvar(reg); celularDesativado = false; atualizarChip(); continue;
+      }
+      reg.recusado = true; reg.recusado_em = agoraISO();
+      reg.motivo = !j ? "o sistema não respondeu direito (código " + r.status + "); será tentado de novo"
+        : j.erro === "chave" ? "este celular está desativado no sistema"
+        : "recusado pelo sistema: " + String(j.erro || "sem motivo informado").slice(0, 200);
+      await filaSalvar(reg);
+      if (j && j.erro === "chave") { celularDesativado = true; break; } // todos seriam recusados: para e avisa
+    }
   } finally { enviando = false; atualizarChip(); }
 }
 window.addEventListener("online", enviarFila);
@@ -1070,8 +1099,9 @@ async function telaFila() {
   tela(el("button", { class: "voltar", onclick: () => CFG ? telaInicio() : telaAtivar() }, "‹ Início"),
     el("div", {}, el("h1", {}, "Fila de envio"), el("p", { class: "sub" }, "Checklists salvos neste celular.")),
     el("div", { class: "bloco" }, f.length ? f.slice(0, 40).map(r => el("div", { class: "fila-item" },
-      el("span", {}, r.resumo, el("br"), el("span", { class: "info" }, horaLocal(r.criado_em))),
-      el("span", { class: "tag " + (r.situacao === "enviado" ? "env" : "esp") }, r.situacao === "enviado" ? "Enviado" : "Aguardando"))) :
+      el("span", {}, r.resumo, el("br"), el("span", { class: "info" }, horaLocal(r.criado_em)),
+      r.situacao !== "enviado" && r.recusado ? el("span", { style: "display:block;color:#8A1C14;font-weight:600;font-size:13px;margin-top:2px" }, "Não aceito: " + (r.motivo || "sem motivo") + ". Continua guardado e será tentado de novo.") : null),
+      el("span", { class: "tag " + (r.situacao === "enviado" ? "env" : "esp"), style: r.situacao !== "enviado" && r.recusado ? "background:#FDE2E1;color:#8A1C14" : null }, r.situacao === "enviado" ? "Enviado" : r.recusado ? "Não aceito" : "Aguardando"))) :
       el("p", { class: "info", style: "margin:0" }, "Nenhum checklist salvo ainda.")),
     el("button", { class: "btn btn-pri", onclick: async () => { await enviarFila(); telaFila(); } }, "Enviar agora"));
 }
