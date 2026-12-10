@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.30",
+  "versao": "0.9.31",
   "data": "2026-12-10",
-  "resumo": "Checklist novo das pranchas da base (Prancha Longa de Resgate e Prancha de Imobilização Infantil): Sim ou Não; com algum Não, escolhe Operacional com alterações ou Não operacional"
+  "resumo": "Fila de envio com botão grande Voltar ao início; os botões de voltar ficam em azul forte, fáceis de ver"
  },
  "historico": [
+  {
+   "versao": "0.9.31",
+   "data": "2026-12-10",
+   "resumo": "Fila de envio com botão grande Voltar ao início; os botões de voltar ficam em azul forte, fáceis de ver"
+  },
   {
    "versao": "0.9.30",
    "data": "2026-12-10",

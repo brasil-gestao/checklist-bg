@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.30";
+const VERSAO_APP = "0.9.31";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -1106,7 +1106,8 @@ async function telaFila() {
       r.situacao !== "enviado" && r.recusado ? el("span", { style: "display:block;color:#8A1C14;font-weight:600;font-size:13px;margin-top:2px" }, "Não aceito: " + (r.motivo || "sem motivo") + ". Continua guardado e será tentado de novo.") : null),
       el("span", { class: "tag " + (r.situacao === "enviado" ? "env" : "esp"), style: r.situacao !== "enviado" && r.recusado ? "background:#FDE2E1;color:#8A1C14" : null }, r.situacao === "enviado" ? "Enviado" : r.recusado ? "Não aceito" : "Aguardando"))) :
       el("p", { class: "info", style: "margin:0" }, "Nenhum checklist salvo ainda.")),
-    el("button", { class: "btn btn-pri", onclick: async () => { await enviarFila(); telaFila(); } }, "Enviar agora"));
+    el("button", { class: "btn btn-pri", onclick: async () => { await enviarFila(); telaFila(); } }, "Enviar agora"),
+    el("button", { class: "btn btn-sec", onclick: () => CFG ? telaInicio() : telaAtivar() }, "‹ Voltar ao início"));   // 0.9.31 (Magno 10/12 20:15): botão grande para sair da fila sem fechar o app
 }
 
 /* ===== Início ===== */
