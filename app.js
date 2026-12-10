@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.28";
+const VERSAO_APP = "0.9.29";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -975,7 +975,9 @@ function telaFinal() {
   const foraEscolhe = corB0 && (escolheB ? temNC : ncFora.length > 0 && !ncDentro.length && !foraZero.length);
   const vermB = corB0 && !escolheB && (ncDentro.length > 0 || foraZero.length > 0);
   const corB = corB0 && !foraEscolhe && (!porLacre || vermB);
-  const corAmarela = (corA && temNC) || foraEscolhe || combBaixo;
+  /* 0.9.29 (Magno 10/12 19:41): Ambulância – Veículo com algum item Não conforme (ex.: óleo do motor) → "Operacional com alterações" ou "Não operacional" */
+  const ambNC = !porLacre && c.id === "AMB_VEICULO" && temNC;
+  const corAmarela = (corA && temNC) || foraEscolhe || combBaixo || ambNC;
   if (corB || (corA && !temNC)) { S.status = vermB ? "NOP" : "OP"; S.statusMotivo = vermB ? "Itens com NÃO: " + listaNC.join("; ") : ""; }
   const autoStatus = corB || (corA && !temNC);
   if (autoStatus) S.statusAuto = true; else if (S.statusAuto) { S.status = ""; S.statusMotivo = ""; S.statusAuto = false; }
@@ -1044,6 +1046,7 @@ function telaFinal() {
       el("div", { class: vermB ? "erro" : "sucesso" }, vermB ? "🔴 NÃO OPERACIONAL – " + (foraZero.length && !ncDentro.length ? "nenhuma funcionando: " : "algum item teve resposta Não: ") + listaNC.join("; ") : "🟢 OPERACIONAL – todos os itens estão certos."))
     : el("div", { class: "bloco" }, el("h2", {}, "Status do equipamento"),
       el("p", { class: "info", style: "margin:0" }, foraEscolhe ? "Com problema: " + listaNC.join("; ") + ". Por isso não pode ser Operacional. O kit pode ser usado assim?"
+        : ambNC ? "Com problema: " + listaNC.join("; ") + ". Por isso não pode ser Operacional sem alterações. A ambulância pode ser usada assim?"
         : combBaixo ? "Combustível abaixo de meio tanque (" + S.cab.combustivel + "): fica como pendência. Não pode ser Operacional sem alterações. A ambulância pode ser usada assim?"
         : corA && temNC ? "Há item faltando ou com problema, por isso não pode ser Operacional. O kit pode ser usado assim?" : "Depois de conferir tudo: o equipamento está pronto para uso?"),
       el("div", { class: "sit" }, bts), motivo),

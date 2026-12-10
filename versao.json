@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.28",
+  "versao": "0.9.29",
   "data": "2026-12-10",
-  "resumo": "Fila de envio não trava mais: checklist recusado fica marcado com o motivo e o app segue para os próximos; aviso na tela se o celular estiver desativado; o número de aguardando diminui a cada envio"
+  "resumo": "Ambulância – Veículo: com algum item Não conforme (ex.: óleo do motor), o status passa a ser Operacional com alterações ou Não operacional"
  },
  "historico": [
+  {
+   "versao": "0.9.29",
+   "data": "2026-12-10",
+   "resumo": "Ambulância – Veículo: com algum item Não conforme (ex.: óleo do motor), o status passa a ser Operacional com alterações ou Não operacional"
+  },
   {
    "versao": "0.9.28",
    "data": "2026-12-10",
