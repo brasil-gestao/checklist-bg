@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.29";
+const VERSAO_APP = "0.9.30";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -631,11 +631,11 @@ const rotLacre = (d, i) => /^lacre\s*\d/i.test(d.r) ? d.r : "Lacre " + (i + 1) +
 const lacreJunta = l => (l || []).map(x => lacreNorm(x)).join("");
 /* app 0.9.9 (kits novos, fase 2 parte 1): B = só verde/vermelho, perguntas Sim/Não, qualquer Não = Não operacional automático.
    A = verde escondido quando há item com problema (só "Operacional com alterações" ou "Não operacional"). */
-const CORES_B = ["KIT_BUSCA", "MACA_SKED", "KIT_CARROS", "BUNKER", "BUNKER_EXTRA", "KIT_ALTURA", "RADIO"];
+const CORES_B = ["KIT_BUSCA", "MACA_SKED", "KIT_CARROS", "BUNKER", "BUNKER_EXTRA", "KIT_ALTURA", "RADIO", "PRANCHAS"];
 const CORES_A = ["KIT_CRISE", "KIT_START", "BOLSA_AZUL", "BOLSA_VERMELHA"];
 const SEM_FOTO = ["BUNKER_EXTRA"];
 /* 0.9.13 (Magno 02:28): perguntas Sim/Não, mas com algum Não o bombeiro escolhe 🟡 Operacional com alterações ou 🔴 Não operacional (ex.: rádio sem a tecla do PTT que ainda funciona) */
-const ESCOLHE_B = ["RADIO"];
+const ESCOLHE_B = ["RADIO", "PRANCHAS"];   // 0.9.30 (Magno 10/12 19:53): pranchas da base – com algum Não, escolhe Operacional com alterações ou Não operacional
 const ehPasso = it => /^PASSO\b/i.test(String(it.nome || ""));
 const itemNA = (c, it) => c.na || /(^|;)\s*na\s*($|;)/i.test(String(it.opcoes || ""));
 /* app 0.9.10: item "fora" (opções da planilha = fora) fica FORA da bolsa lacrada (ex.: lanternas do Kit de Busca).

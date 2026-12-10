@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.29",
+  "versao": "0.9.30",
   "data": "2026-12-10",
-  "resumo": "Ambulância – Veículo: com algum item Não conforme (ex.: óleo do motor), o status passa a ser Operacional com alterações ou Não operacional"
+  "resumo": "Checklist novo das pranchas da base (Prancha Longa de Resgate e Prancha de Imobilização Infantil): Sim ou Não; com algum Não, escolhe Operacional com alterações ou Não operacional"
  },
  "historico": [
+  {
+   "versao": "0.9.30",
+   "data": "2026-12-10",
+   "resumo": "Checklist novo das pranchas da base (Prancha Longa de Resgate e Prancha de Imobilização Infantil): Sim ou Não; com algum Não, escolhe Operacional com alterações ou Não operacional"
+  },
   {
    "versao": "0.9.29",
    "data": "2026-12-10",
