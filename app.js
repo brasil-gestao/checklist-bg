@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.32";
+const VERSAO_APP = "0.9.33";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -240,10 +240,64 @@ function mostrarFaixaVersao() {
     "Versão nova disponível. Ao terminar este checklist, toque em Atualizar.");
   const t = document.getElementById("tela"); if (t) t.before(f);
 }
+/* 0.9.33 (Magno 15/12 19:34): app desatualizado → faixa VERMELHA fixa no topo, em todas as telas, com botão de atualização forçada.
+   Compara VERSAO_APP com versao.json do site. A atualização forçada apaga só a cópia do app (service worker e cache); a fila de envio fica no IndexedDB e NÃO é apagada. */
+const cmpVer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; } return 0; };
+let versaoSite = "";
+async function checarDesatualizado() {
+  if (MODO_DEMO && !window.TESTE_SW) return; if (!navigator.onLine) return;
+  try { const j = await fetch("versao.json?x=" + Date.now(), { cache: "no-store" }).then(r => r.json()); versaoSite = String(((j || {}).atual || {}).versao || ""); } catch (e) { return; }
+  const velha = document.getElementById("faixaDesat");
+  if (!versaoSite || cmpVer(VERSAO_APP, versaoSite) >= 0) { if (velha) velha.remove(); return; }
+  if (document.getElementById("nome")) { if (appBloqueado() && !document.getElementById("cartaoDesat") && typeof telaInicio === "function" && CFG) telaInicio(); return; }
+  if (velha) return;
+  const bt = el("button", { type: "button", style: "display:block;width:100%;margin-top:8px;min-height:46px;border:0;border-radius:8px;background:#C0392B;color:#fff;font-weight:700;font-size:16px",
+    onclick: () => forcarAtualizacao(bt) }, "Toque aqui para atualizar");
+  const f = el("div", { id: "faixaDesat", role: "alert", style: "background:#FDE2E1;color:#8A1C14;border:2px solid #C0392B;border-radius:8px;padding:10px 12px;margin:8px 0;font-weight:700;line-height:1.35" },
+    "⚠️ APP DESATUALIZADO (" + VERSAO_APP + "). A versão atual é a " + versaoSite + ".", bt);
+  const t = document.getElementById("tela"); if (t) t.before(f);
+}
+/* 0.9.33 (Magno 15/12 19:35/20:32): na identificação, o cartão vermelho fica NO LUGAR do nome (obriga a atualizar).
+   Depois de 2 tentativas sem sucesso aparece "Fazer o checklist mesmo assim" (não perder inspeção sem internet). Foto: bravo.png (se existir no site). */
+const tentUpd = () => { try { const t = JSON.parse(localStorage.getItem("cbg_tent_upd") || "{}"); return t.v === versaoSite ? (t.n || 0) : 0; } catch (e) { return 0; } };
+const liberadoMesmoAssim = () => { try { return sessionStorage.getItem("cbg_mesmoassim") === versaoSite; } catch (e) { return false; } };
+const appBloqueado = () => !!versaoSite && cmpVer(VERSAO_APP, versaoSite) < 0 && !liberadoMesmoAssim();
+function cartaoDesat() {
+  const txt = el("strong", { style: "display:block;font-size:20px;margin:6px 0" }, "Toque aqui para atualizar");
+  const c = el("button", { id: "cartaoDesat", type: "button", role: "alert", style: "display:block;width:100%;text-align:center;background:#FDE2E1;color:#8A1C14;border:3px solid #C0392B;border-radius:12px;padding:14px 12px;margin:4px 0 10px;font-weight:700;line-height:1.35;font-size:16px",
+    onclick: () => forcarAtualizacao(txt) },
+    el("img", { src: "bravo.png", alt: "", style: "display:block;width:120px;height:120px;object-fit:cover;border-radius:50%;margin:0 auto 6px;border:3px solid #C0392B", onerror: e => { e.target.replaceWith(el("div", { style: "font-size:56px;line-height:1" }, "🚒")); } }),
+    el("div", { style: "font-size:22px" }, "⚠️ APP DESATUALIZADO"),
+    el("div", {}, "Este celular está na versão " + VERSAO_APP + ". A versão atual é a " + versaoSite + "."),
+    el("div", { style: "font-weight:400;margin-top:4px" }, "Para escolher o seu nome e fazer o checklist, atualize primeiro."), txt);
+  const sair = tentUpd() >= 2 ? el("button", { type: "button", class: "voltar", style: "display:block;margin:0 auto 8px;color:#8A1C14;text-decoration:underline",
+    onclick: () => { try { sessionStorage.setItem("cbg_mesmoassim", versaoSite); } catch (e) {} telaInicio(); setTimeout(() => { const v = document.getElementById("faixaDesat"); if (v) v.remove(); checarDesatualizadoTopo(); }, 50); } },
+    "Não consegui atualizar: fazer o checklist mesmo assim") : null;
+  return el("div", {}, c, sair);
+}
+function checarDesatualizadoTopo() {   // faixa pequena do topo (para quem seguiu "mesmo assim" ou está fora da identificação)
+  if (document.getElementById("faixaDesat") || !versaoSite || cmpVer(VERSAO_APP, versaoSite) >= 0) return;
+  const bt = el("button", { type: "button", style: "display:block;width:100%;margin-top:8px;min-height:46px;border:0;border-radius:8px;background:#C0392B;color:#fff;font-weight:700;font-size:16px", onclick: () => forcarAtualizacao(bt) }, "Toque aqui para atualizar");
+  const f = el("div", { id: "faixaDesat", role: "alert", style: "background:#FDE2E1;color:#8A1C14;border:2px solid #C0392B;border-radius:8px;padding:10px 12px;margin:8px 0;font-weight:700;line-height:1.35" },
+    "⚠️ APP DESATUALIZADO (" + VERSAO_APP + "). A versão atual é a " + versaoSite + ".", bt);
+  const t = document.getElementById("tela"); if (t) t.before(f);
+}
+async function forcarAtualizacao(bt) {
+  try { localStorage.setItem("cbg_tent_upd", JSON.stringify({ v: versaoSite, n: tentUpd() + 1 })); } catch (e) {}
+  if (!telaSegura()) { bt.textContent = "Termine e envie este checklist, depois toque aqui de novo"; return; }
+  if (!navigator.onLine) { bt.textContent = "Sem internet. Conecte e toque de novo"; if (document.getElementById("nome") && tentUpd() >= 2) setTimeout(telaInicio, 1200); return; }
+  bt.disabled = true; bt.textContent = "⬆️ Atualizando… não feche o app";
+  try { await enviarFila(); } catch (e) {}
+  try { if ("serviceWorker" in navigator) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } } catch (e) {}
+  try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter(k => /^checklist-bg-/.test(k)).map(k => caches.delete(k))); } } catch (e) {}
+  location.replace(location.pathname + "?v=" + encodeURIComponent(versaoSite || Date.now()));
+}
 async function buscarVersaoNova(forcar) {
   if (MODO_DEMO && !window.TESTE_SW) return; if (!navigator.onLine) return;
   if (!forcar && Date.now() - ultimaBusca < 60000) return; ultimaBusca = Date.now();
   await aplicarVersaoNova(null);
+  checarDesatualizado();   // 0.9.33
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") buscarVersaoNova(); });
 setInterval(() => { if (document.visibilityState === "visible") buscarVersaoNova(true); }, 30 * 60000);
@@ -528,7 +582,7 @@ function telaInicio() {
     el("div", {}, el("h1", {}, "Identificação"), el("p", { class: "sub" }, "Escolha o contrato, o seu nome e o turno em que está trabalhando.")),
     el("div", { class: "bloco" },
       el("div", {}, el("label", { class: "rot", for: "contrato" }, "Contrato"), selContrato),
-      el("div", {}, el("label", { class: "rot", for: "nome" }, "Seu nome"), selNome, el("p", { class: "info", style: "margin:6px 0 0" }, "Matrícula: ", mat)),
+      (bloq => { if (bloq) selNome.hidden = true; return el("div", {}, bloq ? cartaoDesat() : null, el("label", { class: "rot", for: "nome", hidden: bloq }, "Seu nome"), selNome, el("p", { class: "info", style: "margin:6px 0 0", hidden: bloq }, "Matrícula: ", mat)); })(appBloqueado()),
       el("div", {}, el("label", { class: "rot", for: "turno" }, "Turno"), selTurno, dica)),
     erro, seguir, el("button", { class: "btn btn-sec", onclick: telaAcesso }, "Criar meu acesso (primeira vez ou senha nova)"),
     el("button", { class: "btn btn-sec", onclick: telaFila }, "Ver fila de envio"),
