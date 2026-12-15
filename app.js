@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.31";
+const VERSAO_APP = "0.9.32";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -637,6 +637,9 @@ const SEM_FOTO = ["BUNKER_EXTRA"];
 /* 0.9.13 (Magno 02:28): perguntas Sim/Não, mas com algum Não o bombeiro escolhe 🟡 Operacional com alterações ou 🔴 Não operacional (ex.: rádio sem a tecla do PTT que ainda funciona) */
 const ESCOLHE_B = ["RADIO", "PRANCHAS"];   // 0.9.30 (Magno 10/12 19:53): pranchas da base – com algum Não, escolhe Operacional com alterações ou Não operacional
 const ehPasso = it => /^PASSO\b/i.test(String(it.nome || ""));
+/* 0.9.32 (Magno 15/12 16:02): tirante de tórax – arreio de edição antiga não tem tirante e está certo (🟢). Vale para todo arreio (reconhece pelo texto do item). */
+const ehTirante = it => /tirante de t[oó]rax/i.test(String(it.nome || ""));
+const ROT_TIR = { C: "Sim, está travando", N: "Não, está com defeito", A: "Não se aplica – meu arreio é uma edição antiga, sem tirante" };
 const itemNA = (c, it) => c.na || /(^|;)\s*na\s*($|;)/i.test(String(it.opcoes || ""));
 /* app 0.9.10: item "fora" (opções da planilha = fora) fica FORA da bolsa lacrada (ex.: lanternas do Kit de Busca).
    É perguntado sempre, também quando o lacre confere. NÃO → descreve + "Quantas estão funcionando?".
@@ -870,9 +873,9 @@ function telaItens() {
   itens.forEach((it, idx) => {
     if (it.bloco !== blocoAtual) { blocoAtual = it.bloco; const h = el("h2", { class: "bloco-titulo" }, it.bloco); titulos.push([h, it.bloco]); corpo.push(h); }
     const r = S.resp[it.id] = S.resp[it.id] || {};
-    const card = el("div", { class: "item" + (r.sit === "C" ? " ok" : r.sit === "N" ? " nc" : r.sit === "A" ? " na" : ""), hidden: !!herOculto(it) });
+    const card = el("div", { class: "item" + (r.sit === "C" ? " ok" : r.sit === "N" ? " nc" : r.sit === "A" ? (ehTirante(it) ? " ok" : " na") : ""), hidden: !!herOculto(it) });
     const msg = el("p", { class: "falta", hidden: true }); caixas[it.id] = { card, msg };
-    const topo = el("div", { class: "item-topo" }, el("span", { class: "item-num" }, String(idx + 1).padStart(2, "0")), el("span", { class: "item-nome" }, it.nome));
+    const topo = el("div", { class: "item-topo" }, el("span", { class: "item-num" }, String(idx + 1).padStart(2, "0")), el("span", { class: "item-nome" }, ehTirante(it) ? "Arreio – tirante de tórax: está travando?" : it.nome));
     if (it.tipo === "quantidade_status" || it.tipo === "status") {
       const fotoNc = FOTO_NC ? el("div", { class: "foto-nc" }, el("p", { class: "info", style: "margin:0" }, "Foto da não conformidade"),
         camera(r.foto, (d, em) => { r.foto = d; r.fotoEm = em; atualizar(); })) : null;
@@ -897,22 +900,30 @@ function telaItens() {
         if (v === "continua") { const pa = pendAnt(c, it); r.res = ""; r.fotoRes = null; pq.hidden = true; if (pa && !(r.desc || "").trim()) { r.desc = pa.desc || "continua com problema"; desc.querySelector("textarea").value = r.desc; }
           escolher("N"); nota.hidden = false; return; }
         r.res = v; pqBts.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v))); pqFoto.hidden = false; atualizar(); }
-      const rot = CORES_B.includes(c.id) ? ROT_B : SIT, passo = ehPasso(it), na3 = !passo && itemNA(c, it);
+      const tir = ehTirante(it), rot = tir ? ROT_TIR : CORES_B.includes(c.id) ? ROT_B : SIT, passo = ehPasso(it), na3 = !passo && (itemNA(c, it) || tir);
       const botoes = (passo ? [["C", "ok"]] : [["C", "ok"], ["N", "nc"]].concat(na3 ? [["A", "na"]] : [])).map(([v, cl]) =>
         el("button", { class: cl, type: "button", "data-v": v, "aria-pressed": String(r.sit === v), onclick: () => escolher(v) }, passo ? "Feito ✔" : rot[v]));
-      function escolher(v) {
+      /* 0.9.32: rede de segurança do tirante – o Não só vale se o arreio é modelo novo, com tirante */
+      const notaTir = el("p", { class: "info", hidden: true }, "Marquei Não se aplica: arreio de edição antiga, sem tirante, está certo (fica verde).");
+      const pergTir = tir ? el("div", { class: "desc", hidden: true }, el("strong", {}, "Seu arreio é um modelo novo, que TEM tirante de tórax?"),
+        el("div", { class: "sit", style: "margin-top:8px" },
+          el("button", { class: "nc", type: "button", onclick: () => { pergTir.hidden = true; escolher("N", true); } }, "Sim, tem tirante (está com defeito)"),
+          el("button", { class: "ok", type: "button", onclick: () => { pergTir.hidden = true; escolher("A"); notaTir.hidden = false; } }, "Não, é edição antiga, sem tirante"))) : null;
+      function escolher(v, confirmado) {
+        if (tir) { notaTir.hidden = true; if (pergTir) pergTir.hidden = true; }
+        if (v === "N" && tir && !confirmado) { r.sit = ""; botoes.forEach(b => b.setAttribute("aria-pressed", "false")); card.classList.remove("ok", "nc", "na"); desc.hidden = true; pergTir.hidden = false; atualizar(); return; }
         if (v === "N" && ehSN(it)) { r.sit = ""; botoes.forEach(b => b.setAttribute("aria-pressed", "false")); card.classList.remove("ok", "nc");   // 0.9.11: SN diferente = cartão errado, não é defeito
           msg.textContent = "Este não é o Rádio " + S.numFixo + ". Toque em ‹ Trocar de checklist e escolha o cartão do rádio que está com você (confira o final do SN embaixo da bateria)."; msg.hidden = false; return; }
         r.sit = v; botoes.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
-        card.classList.toggle("ok", v === "C"); card.classList.toggle("nc", v === "N"); card.classList.toggle("na", v === "A");
+        card.classList.toggle("ok", v === "C"); card.classList.toggle("nc", v === "N"); card.classList.toggle("na", v === "A"); if (tir && v === "A") { card.classList.remove("na"); card.classList.add("ok"); }
         desc.hidden = v !== "N"; nota.hidden = true; mostrarPend(); if (v === "N") desc.querySelector("textarea").focus(); if (ehCorta(it)) aplicarCorte(); atualizar(); }
-      const sit = el("div", { class: "sit" + (na3 ? " tres" : "") }, botoes);
+      const sit = el("div", { class: "sit" + (tir ? " tir" : na3 ? " tres" : "") }, botoes);
       const linha = it.tipo === "quantidade_status"
         ? el("div", { class: "linha-resp" }, el("div", { class: "qtd" }, el("input", { id: "q_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", "aria-label": "Quantidade de " + it.nome, value: r.qtd ?? "", placeholder: "Qtd",
             oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); r.qtd = e.target.value; atualizar(); } })), sit)
         : sit;
       const notaHer = HER[it.id] && !herOculto(it) ? (notasHer[it.id] = el("p", { class: "info", style: "margin:4px 0" })) : null;
-      card.append(topo, notaHer, linha, pq, nota, desc, msg); if (r.sit === "C") mostrarPend();
+      card.append(topo, notaHer, linha, pergTir, notaTir, pq, nota, desc, msg); if (r.sit === "C") mostrarPend();
     } else {
       const extra = el("div", { class: "desc", hidden: !opcoes(it.texto_se).includes(r.valor) },
         el("label", { for: "x_" + it.id }, "Explique o motivo"), el("textarea", { id: "x_" + it.id, oninput: e => { r.desc = e.target.value; atualizar(); } }, r.desc || ""));

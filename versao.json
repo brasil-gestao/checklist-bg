@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.31",
-  "data": "2026-12-10",
-  "resumo": "Fila de envio com botão grande Voltar ao início; os botões de voltar ficam em azul forte, fáceis de ver"
+  "versao": "0.9.32",
+  "data": "2026-12-15",
+  "resumo": "Arreio – tirante de tórax: botões Sim, está travando / Não, está com defeito / Não se aplica – meu arreio é uma edição antiga, sem tirante (verde); ao tocar Não, o app pergunta se o arreio é modelo novo com tirante"
  },
  "historico": [
+  {
+   "versao": "0.9.32",
+   "data": "2026-12-15",
+   "resumo": "Arreio – tirante de tórax: botões Sim, está travando / Não, está com defeito / Não se aplica – meu arreio é uma edição antiga, sem tirante (verde); ao tocar Não, o app pergunta se o arreio é modelo novo com tirante"
+  },
   {
    "versao": "0.9.31",
    "data": "2026-12-10",
