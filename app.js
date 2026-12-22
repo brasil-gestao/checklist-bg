@@ -1,7 +1,7 @@
 /* Checklist BG — aplicativo de checklist da Brasil Gestão
    A estrutura (contratos, turnos, nomes, checklists, campos e itens) vem da planilha-mestre,
    entregue pelo receptor do Google (ENDPOINT). Sem ENDPOINT e com config_demo.js, roda em demonstração. */
-const VERSAO_APP = "0.9.33";
+const VERSAO_APP = "0.9.34";
 /* 0.9.25 (Magno 07/12): turnos das 7h e das 10h são UM plantão do dia: a chave do plantão do turno das 10h usa T07 (o que um fez aparece feito para o outro; Bunker e Rádio continuam 1 por bombeiro). A coluna turno continua T10. */
 const turnoPlantao = t => (t === "T10" ? "T07" : t);
 const plNorm = p => String(p || "").replace(/^([^|]*\|\d{4}-\d{2}-\d{2}\|)T10\|/, "$1T07|");   // envios antigos (chave T10) contam no plantão do dia
@@ -694,6 +694,12 @@ const ehPasso = it => /^PASSO\b/i.test(String(it.nome || ""));
 /* 0.9.32 (Magno 15/12 16:02): tirante de tórax – arreio de edição antiga não tem tirante e está certo (🟢). Vale para todo arreio (reconhece pelo texto do item). */
 const ehTirante = it => /tirante de t[oó]rax/i.test(String(it.nome || ""));
 const ROT_TIR = { C: "Sim, está travando", N: "Não, está com defeito", A: "Não se aplica – meu arreio é uma edição antiga, sem tirante" };
+/* 0.9.34 (Magno 22/12 14:37): pergunta invertida – opcoes da planilha = inv. A planilha guarda só o nome (ex.: "Estruturas e acessórios internos");
+   o app pergunta "existe alguma coisa a relatar?": Sim = tem problema (abre descrição e foto), Não = está tudo certo. Celular antigo vê Conforme/Não conforme, que também faz sentido. */
+const ehInv = it => /(^|;)\s*inv\s*($|;)/i.test(String(it.opcoes || ""));
+const ROT_INV = { N: "Sim, tenho algo a relatar", C: "Não, está tudo certo" };
+const INV_DICA = "Peça solta, faltando ou quebrada, parafuso frouxo, acabamento solto.";
+const nomeItem = it => ehTirante(it) ? "Arreio – tirante de tórax: está travando?" : ehInv(it) ? it.nome + ": existe alguma coisa a relatar?" : it.nome;
 const itemNA = (c, it) => c.na || /(^|;)\s*na\s*($|;)/i.test(String(it.opcoes || ""));
 /* app 0.9.10: item "fora" (opções da planilha = fora) fica FORA da bolsa lacrada (ex.: lanternas do Kit de Busca).
    É perguntado sempre, também quando o lacre confere. NÃO → descreve + "Quantas estão funcionando?".
@@ -891,7 +897,7 @@ function telaItens() {
     const r = S.resp[it.id] || {}, f = [];
     if (it.tipo === "quantidade_status") { if (r.qtd === undefined || r.qtd === "") f.push("Falta a quantidade."); }
     if (it.tipo === "quantidade_status" || it.tipo === "status") {
-      if (!r.sit) f.push(ehPasso(it) ? "Faça o passo e toque em Feito." : CORES_B.includes(c.id) ? "Responda Sim ou Não." : itemNA(c, it) ? "Escolha Conforme, Não conforme ou Não se aplica." : "Escolha Conforme ou Não conforme.");
+      if (!r.sit) f.push(ehPasso(it) ? "Faça o passo e toque em Feito." : CORES_B.includes(c.id) || ehInv(it) ? "Responda Sim ou Não." : itemNA(c, it) ? "Escolha Conforme, Não conforme ou Não se aplica." : "Escolha Conforme ou Não conforme.");
       if (it.tipo === "quantidade_status" && r.sit === "C" && r.qtd === "0") f.push("Quantidade zero não pode ser Conforme. Se está faltando, marque Não conforme e descreva.");
       if (r.sit === "N" && !textoOk(r.desc)) f.push((CORES_B.includes(c.id) ? "Descreva o que está acontecendo" : "Descreva a não conformidade") + " (" + TXT_REGRA + ").");
       if (r.sit === "N" && ehFora(it) && (r.qtdOk === undefined || r.qtdOk === "")) f.push("Diga quantas estão funcionando.");
@@ -929,13 +935,14 @@ function telaItens() {
     const r = S.resp[it.id] = S.resp[it.id] || {};
     const card = el("div", { class: "item" + (r.sit === "C" ? " ok" : r.sit === "N" ? " nc" : r.sit === "A" ? (ehTirante(it) ? " ok" : " na") : ""), hidden: !!herOculto(it) });
     const msg = el("p", { class: "falta", hidden: true }); caixas[it.id] = { card, msg };
-    const topo = el("div", { class: "item-topo" }, el("span", { class: "item-num" }, String(idx + 1).padStart(2, "0")), el("span", { class: "item-nome" }, ehTirante(it) ? "Arreio – tirante de tórax: está travando?" : it.nome));
+    const topo = el("div", { class: "item-topo" }, el("span", { class: "item-num" }, String(idx + 1).padStart(2, "0")), el("span", { class: "item-nome" }, nomeItem(it)));
+    const dicaInv = ehInv(it) ? el("p", { class: "info", style: "margin:2px 0 6px" }, INV_DICA) : null;
     if (it.tipo === "quantidade_status" || it.tipo === "status") {
       const fotoNc = FOTO_NC ? el("div", { class: "foto-nc" }, el("p", { class: "info", style: "margin:0" }, "Foto da não conformidade"),
         camera(r.foto, (d, em) => { r.foto = d; r.fotoEm = em; atualizar(); })) : null;
       const desc = el("div", { class: "desc", hidden: r.sit !== "N" },
-        el("label", { for: "d_" + it.id }, "Descreva a não conformidade"),
-        el("textarea", { id: "d_" + it.id, placeholder: "Ex.: falta 1 unidade; peça rasgada; cilindro vazio", oninput: e => { r.desc = e.target.value; atualizar(); } }, r.desc || ""), fotoNc,
+        el("label", { for: "d_" + it.id }, ehInv(it) ? "O que você encontrou? Diga onde fica e o que está acontecendo" : "Descreva a não conformidade"),
+        el("textarea", { id: "d_" + it.id, placeholder: ehInv(it) ? "Ex.: parafusos da barra da porta traseira frouxos; acabamento da porta solto" : "Ex.: falta 1 unidade; peça rasgada; cilindro vazio", oninput: e => { r.desc = e.target.value; atualizar(); } }, r.desc || ""), fotoNc,
         pedeQtdProb(it) ? el("label", { for: "p_" + it.id }, HER[it.id] ? "Das boas, quantas estão com problema agora?" : "Quantos estão com problema? (são " + qtdTotal(it) + " no total)") : null,
         pedeQtdProb(it) ? el("input", { id: "p_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", placeholder: "Só números", value: r.qtdProb ?? "",
           oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 3); r.qtdProb = e.target.value; atualizar(); } }) : null,
@@ -954,8 +961,8 @@ function telaItens() {
         if (v === "continua") { const pa = pendAnt(c, it); r.res = ""; r.fotoRes = null; pq.hidden = true; if (pa && !(r.desc || "").trim()) { r.desc = pa.desc || "continua com problema"; desc.querySelector("textarea").value = r.desc; }
           escolher("N"); nota.hidden = false; return; }
         r.res = v; pqBts.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v))); pqFoto.hidden = false; atualizar(); }
-      const tir = ehTirante(it), rot = tir ? ROT_TIR : CORES_B.includes(c.id) ? ROT_B : SIT, passo = ehPasso(it), na3 = !passo && (itemNA(c, it) || tir);
-      const botoes = (passo ? [["C", "ok"]] : [["C", "ok"], ["N", "nc"]].concat(na3 ? [["A", "na"]] : [])).map(([v, cl]) =>
+      const tir = ehTirante(it), inv = !tir && ehInv(it), rot = tir ? ROT_TIR : inv ? ROT_INV : CORES_B.includes(c.id) ? ROT_B : SIT, passo = ehPasso(it), na3 = !passo && !inv && (itemNA(c, it) || tir);
+      const botoes = (passo ? [["C", "ok"]] : inv ? [["N", "nc"], ["C", "ok"]] : [["C", "ok"], ["N", "nc"]].concat(na3 ? [["A", "na"]] : [])).map(([v, cl]) =>
         el("button", { class: cl, type: "button", "data-v": v, "aria-pressed": String(r.sit === v), onclick: () => escolher(v) }, passo ? "Feito ✔" : rot[v]));
       /* 0.9.32: rede de segurança do tirante – o Não só vale se o arreio é modelo novo, com tirante */
       const notaTir = el("p", { class: "info", hidden: true }, "Marquei Não se aplica: arreio de edição antiga, sem tirante, está certo (fica verde).");
@@ -971,13 +978,13 @@ function telaItens() {
         r.sit = v; botoes.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
         card.classList.toggle("ok", v === "C"); card.classList.toggle("nc", v === "N"); card.classList.toggle("na", v === "A"); if (tir && v === "A") { card.classList.remove("na"); card.classList.add("ok"); }
         desc.hidden = v !== "N"; nota.hidden = true; mostrarPend(); if (v === "N") desc.querySelector("textarea").focus(); if (ehCorta(it)) aplicarCorte(); atualizar(); }
-      const sit = el("div", { class: "sit" + (tir ? " tir" : na3 ? " tres" : "") }, botoes);
+      const sit = el("div", { class: "sit" + (tir || inv ? " tir" : na3 ? " tres" : "") }, botoes);
       const linha = it.tipo === "quantidade_status"
         ? el("div", { class: "linha-resp" }, el("div", { class: "qtd" }, el("input", { id: "q_" + it.id, inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", "aria-label": "Quantidade de " + it.nome, value: r.qtd ?? "", placeholder: "Qtd",
             oninput: e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); r.qtd = e.target.value; atualizar(); } })), sit)
         : sit;
       const notaHer = HER[it.id] && !herOculto(it) ? (notasHer[it.id] = el("p", { class: "info", style: "margin:4px 0" })) : null;
-      card.append(topo, notaHer, linha, pergTir, notaTir, pq, nota, desc, msg); if (r.sit === "C") mostrarPend();
+      card.append(...[topo, dicaInv, notaHer, linha, pergTir, notaTir, pq, nota, desc, msg].filter(Boolean)); /* 0.9.34: sem o texto "null" */ if (r.sit === "C") mostrarPend();
     } else {
       const extra = el("div", { class: "desc", hidden: !opcoes(it.texto_se).includes(r.valor) },
         el("label", { for: "x_" + it.id }, "Explique o motivo"), el("textarea", { id: "x_" + it.id, oninput: e => { r.desc = e.target.value; atualizar(); } }, r.desc || ""));

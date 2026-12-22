@@ -1,11 +1,16 @@
 {
  "app": "Checklist BG",
  "atual": {
-  "versao": "0.9.33",
-  "data": "2026-12-15",
-  "resumo": "App desatualizado mostra faixa vermelha fixa no topo, em todas as telas, com o botão Toque aqui para atualizar (atualização forçada; a fila de envio não é apagada)"
+  "versao": "0.9.34",
+  "data": "2026-12-22",
+  "resumo": "Ambulância: itens novos Estruturas e acessórios internos e externos, com pergunta invertida (Sim, tenho algo a relatar / Não, está tudo certo)"
  },
  "historico": [
+  {
+   "versao": "0.9.34",
+   "data": "2026-12-22",
+   "resumo": "Ambulância: itens novos Estruturas e acessórios internos e externos, com pergunta invertida (Sim, tenho algo a relatar / Não, está tudo certo)"
+  },
   {
    "versao": "0.9.33",
    "data": "2026-12-15",
